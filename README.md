@@ -37,7 +37,7 @@ The push guard sets `core.hooksPath`, so `pre-commit install` refuses. Run
 `env -u GIT_CONFIG_COUNT pre-commit install` in the box instead.
 
 Inside a herdr pane: `just add <url>`, `just wt <repo> <branch>`, `just wt-rm <repo> <branch>`,
-`just remove <repo>`. In a repo with its own justfile, use
+`just remove <repo>`, `just panel`. In a repo with its own justfile, use
 `just -f /devbox/justfile <command>`. The Mac commands refuse to run inside the box.
 
 Also: `just down` stops the box, `just check` tests SSH and access. To change memory or
@@ -52,8 +52,9 @@ an existing folder.
 
 ## Review panel in herdr
 
-Each Git workspace has one panel on the right. The buttons stay on top and the view below
-them changes in place.
+Each Git workspace starts with one panel on the right. `just panel` or `shift+a` adds one to
+whichever tab you are on, for that pane's repo or worktree. The buttons stay on top and the
+view below them changes in place.
 
 | Button | Keys (after `ctrl+b`) | Shows |
 |---|---|---|
@@ -62,7 +63,7 @@ them changes in place.
 | Findings | `shift+f` | The last review's findings |
 | Worktree | `shift+g` | A popup to create `~/dev/git/worktrees/<repo>-wt/<branch>` |
 
-`shift+a` brings the panel back if you close it, and `ctrl+b z` zooms it. With findings:
+The keys act on the current tab's panel, and `ctrl+b z` zooms it. With findings:
 
 - **Approve** records your verdict. It commits nothing; you commit and push yourself.
 - **Reject** takes your comments and sends them, with the open findings, to the agent.

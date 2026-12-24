@@ -112,7 +112,8 @@ so the box can sign but not log in.
 herdr plugins cannot draw native buttons, so `ui.sh` shows clickable `fzf` screens.
 
 1. Creating or focusing a Git workspace adds the **review panel** to the right of its first
-   pane. After a server restart the plugin replaces the restored, empty panels.
+   pane; `just panel` or `shift+a` adds one to any other tab. After a server restart the plugin
+   replaces the restored, empty panels with one per workspace.
 2. The buttons stay on top; **Diff**, **Review** and **Findings** swap the view below them
    in the same pane. Diff lists files changed since the branch left the default branch,
    including uncommitted and new ones, and reloads when the tree changes.

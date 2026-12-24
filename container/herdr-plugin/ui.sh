@@ -44,16 +44,18 @@ PANEL='Review panel'
 open_pane() { # entrypoint, directory
   "$H" plugin pane open --plugin devbox --entrypoint "$1" --cwd "$2" --focus >/dev/null
 }
-# The panel's view and its fzf port, so keys can switch the view from outside
+# A tab's panel view and fzf port, so keys can switch the view from outside
 mode_file() { echo "${TMPDIR:-/tmp}/devbox-mode-$1"; }
 port_file() { echo "${TMPDIR:-/tmp}/devbox-port-$1"; }
-# One panel per Git workspace, on the right of its first pane
-ensure_panel() { # workspace
+# Add a panel unless there is one in the tab, or in the workspace when no tab is given
+ensure_panel() { # workspace [tab pane]
   local panes pane dir new lock=${TMPDIR:-/tmp}/devbox-panel-$1
   mkdir "$lock" 2>/dev/null || return 0
-  panes=$("$H" pane list --workspace "$1")
-  if ! jq -e --arg l "$PANEL" 'any(.result.panes[]; .label == $l)' <<<"$panes" >/dev/null; then
-    read -r pane dir < <(jq -r '.result.panes[0] | "\(.pane_id) \(.cwd)"' <<<"$panes")
+  panes=$("$H" pane list --workspace "$1" |
+    jq -c --arg t "${2:-}" '[.result.panes[] | select($t == "" or .tab_id == $t)]')
+  if ! jq -e --arg l "$PANEL" 'any(.[]; .label == $l)' <<<"$panes" >/dev/null; then
+    read -r pane dir < <(jq -r --arg p "${3:-}" \
+      '(map(select(.pane_id == $p))[0] // .[0]) | "\(.pane_id) \(.cwd)"' <<<"$panes")
     if git -C "${dir:-/nonexistent}" rev-parse >/dev/null 2>&1; then
       "$H" plugin pane open --plugin devbox --entrypoint panel --cwd "$dir" \
         --target-pane "$pane" --direction right --no-focus >/dev/null &&
@@ -83,19 +85,20 @@ case "${1:-}" in
 open)
   dir=$(ctx '.focused_pane_cwd // .workspace_cwd')
   ws=$(ctx .workspace_id)
+  tab=$(ctx .tab_id)
   if [ "$2" = worktree ]; then
     open_pane worktree "${dir:-$PWD}"
     exit
   fi
   # written first, so that a panel opened now starts in this view
   if [ "$2" = panel ]; then
-    rm -f "$(mode_file "$ws")"
+    rm -f "$(mode_file "$tab")"
   else
-    echo "$2" >"$(mode_file "$ws")"
+    echo "$2" >"$(mode_file "$tab")"
   fi
-  ensure_panel "$ws"
+  ensure_panel "$ws" "$tab" "$(ctx .focused_pane_id)"
   [ "$2" = panel ] && exit 0
-  curl -s "localhost:$(cat "$(port_file "$ws")" 2>/dev/null)" -d 'print(switch)+accept' >/dev/null
+  curl -s "localhost:$(cat "$(port_file "$tab")" 2>/dev/null)" -d 'print(switch)+accept' >/dev/null
   ;;
 
 ensure)
@@ -134,11 +137,12 @@ panel)
   enter_repo
   me=$(printf %q "$SELF")
   ws=${HERDR_WORKSPACE_ID:-none}
+  tab=${HERDR_TAB_ID:-none}
   json=$(findings_file)
   # an old request must not start a review by surprise
-  mode=$(find "$(mode_file "$ws")" -mmin -1 -exec cat {} + 2>/dev/null)
+  mode=$(find "$(mode_file "$tab")" -mmin -1 -exec cat {} + 2>/dev/null)
   mode=${mode:-diff}
-  rm -f "$(mode_file "$ws")"
+  rm -f "$(mode_file "$tab")"
   # send text to the agent working in this workspace
   tell() {
     local agent
@@ -160,7 +164,7 @@ panel)
       --header "[Diff]  [Review]  [Findings]  [Worktree]
 $rows" \
       --bind "click-header:transform:$click" \
-      --bind "start:execute-silent(echo \$FZF_PORT >$(port_file "$ws"))" \
+      --bind "start:execute-silent(echo \$FZF_PORT >$(port_file "$tab"))" \
       --bind 'esc:ignore' "$@"
   }
   while true; do
@@ -200,8 +204,8 @@ $rows" \
     case "$action" in
       diff | review | findings) mode=$action ;;
       switch)
-        mode=$(cat "$(mode_file "$ws")" 2>/dev/null || echo "$mode")
-        rm -f "$(mode_file "$ws")"
+        mode=$(cat "$(mode_file "$tab")" 2>/dev/null || echo "$mode")
+        rm -f "$(mode_file "$tab")"
         ;;
       worktree) open_pane worktree "$PWD" ;;
       open)

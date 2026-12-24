@@ -63,6 +63,11 @@ sync:
       [ -n "$id" ] || herdr workspace create --cwd "$repo" --label "$(basename "$repo")" --no-focus >/dev/null
     done
 
+# Open the review panel in this tab
+panel:
+    @git -C {{quote(invocation_directory())}} rev-parse --git-dir >/dev/null
+    @herdr plugin action invoke devbox.panel >/dev/null
+
 # Create a worktree and its workspace
 wt repo branch:
     #!/usr/bin/env bash
