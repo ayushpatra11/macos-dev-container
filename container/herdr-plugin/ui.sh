@@ -50,6 +50,8 @@ port_file() { echo "${TMPDIR:-/tmp}/devbox-port-$1"; }
 # Add a panel unless there is one in the tab, or in the workspace when no tab is given
 ensure_panel() { # workspace [tab pane]
   local panes pane dir new lock=${TMPDIR:-/tmp}/devbox-panel-$1
+  # a killed run leaves its lock behind
+  find "$lock" -maxdepth 0 -mmin +1 -exec rmdir {} \; 2>/dev/null
   mkdir "$lock" 2>/dev/null || return 0
   panes=$("$H" pane list --workspace "$1" |
     jq -c --arg t "${2:-}" '[.result.panes[] | select($t == "" or .tab_id == $t)]')
@@ -259,6 +261,8 @@ $(cat "$(dirname "$SELF")/../skills/code-review/SKILL.md")" >"$out" &&
   ;;
 
 show)
+  # -1 is the "No open findings" row; jq would read it as the last finding
+  [ "$2" -ge 0 ] || exit 0
   jq -r --argjson i "$2" '.findings[$i] | "\(.severity | ascii_upcase)  \(.file):\(.line)\n\n\(.title)\n\n\(.detail)\n"' "$(findings_file)" | fold -s -w "${FZF_PREVIEW_COLUMNS:-80}"
   IFS=$'\t' read -r file line < <(jq -r --argjson i "$2" '.findings[$i] | "\(.file)\t\(.line)"' "$(findings_file)")
   [ -f "$file" ] && awk -v n="$line" 'NR >= n-6 && NR <= n+6 { printf "%s %4d  %s\n", (NR == n ? ">" : " "), NR, $0 }' "$file"
