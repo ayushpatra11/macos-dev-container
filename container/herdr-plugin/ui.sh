@@ -251,15 +251,18 @@ $(cat "$(dirname "$SELF")/../skills/code-review/SKILL.md")" >"$out" &&
 
 show)
   jq -r --argjson i "$2" '.findings[$i] | "\(.severity | ascii_upcase)  \(.file):\(.line)\n\n\(.title)\n\n\(.detail)\n"' "$(findings_file)" | fold -s -w "${FZF_PREVIEW_COLUMNS:-80}"
-  read -r file line < <(jq -r --argjson i "$2" '.findings[$i] | "\(.file)\t\(.line)"' "$(findings_file)" | tr '\t' ' ')
+  IFS=$'\t' read -r file line < <(jq -r --argjson i "$2" '.findings[$i] | "\(.file)\t\(.line)"' "$(findings_file)")
   [ -f "$file" ] && awk -v n="$line" 'NR >= n-6 && NR <= n+6 { printf "%s %4d  %s\n", (NR == n ? ">" : " "), NR, $0 }' "$file"
   ;;
 
 worktree)
   enter_repo
   root=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+  # Enter takes the typed text, so a new name is not replaced by a fuzzy match
   branch=$(git branch --format='%(refname:short)' |
-    fzf --print-query --layout=reverse --header 'Type a new branch name, or pick one' | tail -n1)
+    fzf --layout=reverse --header 'Type a new branch name, or pick one (Tab copies it), then Enter' \
+      --bind 'tab:replace-query' \
+      --bind 'enter:transform:[ -n "$FZF_QUERY" ] && echo print-query || echo accept')
   [ -n "$branch" ] || exit 0
   "$H" worktree create --cwd "$root" --branch "$branch" \
     --path "$WT_ROOT/$(basename "$root")-wt/${branch//\//-}" --focus >/dev/null || pause "Could not create the worktree."
