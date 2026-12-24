@@ -122,7 +122,7 @@ herdr plugins cannot draw native buttons, so `ui.sh` shows clickable `fzf` scree
    or not, to `omp -p` with only `read`, `grep` and `glob`. The result must match
    `schema.json`.
 4. Findings end in a verdict. **Approve** records it and commits nothing. **Reject** sends
-   your comments and the open findings back to the workspace's agent.
+   your comments and the open findings back to the tab's agent, or the workspace's only one.
 5. **Worktree** passes an explicit path, because herdr's own layout cannot produce
    `<repo>-wt`.
 

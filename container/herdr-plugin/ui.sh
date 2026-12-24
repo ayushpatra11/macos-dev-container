@@ -30,6 +30,10 @@ changed() {
     git -c core.quotePath=false ls-files --others --exclude-standard
   } | sort -u
 }
+# Like changed HEAD, but never takes the index lock from under the agent
+uncommitted() {
+  git --no-optional-locks status --porcelain --no-renames -uall -z | tr '\0' '\n' | cut -c4- | sort -u
+}
 file_diff() {
   if [ -n "$(git ls-files --others --exclude-standard -- "$2")" ]; then
     git diff --no-index -- /dev/null "$2"
@@ -72,8 +76,8 @@ findings_file() { echo "$(git rev-parse --absolute-git-dir)/devbox-findings.json
 state() {
   {
     git rev-parse HEAD
-    git status --porcelain
-    git diff
+    git --no-optional-locks status --porcelain
+    git -c diff.autoRefreshIndex=false diff
     git ls-files --others --exclude-standard -z | xargs -0 -r cksum
   } 2>/dev/null | cksum
 }
@@ -114,7 +118,7 @@ startup)
     while read -r ws; do ensure_panel "$ws"; done
   ;;
 
-list) changed HEAD ;;
+list) uncommitted ;;
 
 watch)
   me=$(printf %q "$SELF")
@@ -140,11 +144,14 @@ panel)
   mode=$(find "$(mode_file "$tab")" -mmin -1 -exec cat {} + 2>/dev/null)
   mode=${mode:-diff}
   rm -f "$(mode_file "$tab")"
-  # send text to the agent working in this workspace
+  # send text to this tab's agent, else the workspace's; never guess between two
   tell() {
     local agent
-    agent=$("$H" agent list | jq -r --arg ws "$ws" 'first(.result.agents[] | select(.workspace_id == $ws) | .pane_id) // empty')
-    [ -n "$agent" ] || { pause "No agent in this workspace. Start omp in a pane, then try again."; return 1; }
+    agent=$("$H" agent list | jq -r --arg ws "$ws" --arg t "$tab" '
+      [.result.agents[] | select(.workspace_id == $ws)]
+      | (map(select(.tab_id == $t)) | if . == [] then null else . end) // .
+      | if length == 1 then .[0].pane_id else empty end')
+    [ -n "$agent" ] || { pause "Found no agent, or more than one. Run exactly one omp in this tab, then try again."; return 1; }
     "$H" agent prompt "$agent" "$1" >/dev/null || { pause "Could not send it to the agent."; return 1; }
   }
   verdict() { jq --arg v "$1" '.verdict = $v' "$json" >"$json.tmp" && mv "$json.tmp" "$json"; }
@@ -172,7 +179,7 @@ $rows" \
         result=$(screen "$(git branch --show-current) · uncommitted files" --track \
           --preview "bash $me preview {}" --preview-window 'down,75%,wrap' \
           --bind "start:+execute-silent(bash $me watch >/dev/null 2>&1 &)" \
-          --bind "enter:execute(bash $me preview {} | less -R)" < <(changed HEAD))
+          --bind "enter:execute(bash $me preview {} | less -R)" < <(uncommitted))
         ;;
       review)
         clear
@@ -207,8 +214,9 @@ $rows" \
       worktree) open_pane worktree "$PWD" ;;
       open)
         [ "${i:--1}" -ge 0 ] || continue
+        # -- keeps a file name such as +!cmd from running as a less command
         less -N "+$(jq -r --argjson i "$i" '.findings[$i].line' "$json")g" \
-          "$(jq -r --argjson i "$i" '.findings[$i].file' "$json")"
+          -- "$(jq -r --argjson i "$i" '.findings[$i].file' "$json")"
         ;;
       dismiss)
         [ "${i:--1}" -ge 0 ] || continue
