@@ -76,6 +76,87 @@ wt repo branch:
     herdr worktree create --cwd "{{root}}/repos/$repo" --branch "$branch" \
       --path "{{root}}/worktrees/$repo-wt/${branch//\//-}" --no-focus | jq -r '.result.worktree.path'
 
+# List the worktrees of every repo
+wt-ls:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    all=$(just -f {{justfile()}} root={{quote(root)}} _worktrees)
+    [ -n "$all" ] || { echo "no worktrees"; exit 0; }
+    while IFS=$'\t' read -r name dir branch; do
+      printf '%-20s %-30s %s\n' "$name" "$branch" "$dir"
+    done <<<"$all"
+
+# repo, path and branch of each worktree, tab-separated; every repo unless one is named
+_worktrees name="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shopt -s nullglob dotglob
+    name={{quote(name)}}
+    for git in "{{root}}"/repos/${name:-*}/.git; do
+      repo=$(dirname "$git")
+      # the first record is the repo itself
+      git -C "$repo" worktree list --porcelain | awk -v repo="${repo##*/}" '
+        /^worktree / { n++; dir = substr($0, 10); branch = "(detached)" }
+        /^branch / { branch = substr($0, 19) }
+        /^$/ && n > 1 { print repo "\t" dir "\t" branch }'
+    done
+
+# Remove a repo's merged worktrees; branches are kept
+wt-clean repo:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name={{quote(repo)}}
+    case "$name" in ""|.|..|*/*) echo "not a repo name: $name"; exit 1 ;; esac
+    repo="{{root}}/repos/$name"
+    [ -d "$repo/.git" ] || { echo "no such repo: $name"; exit 1; }
+    here=$(git -C {{quote(invocation_directory())}} rev-parse --show-toplevel 2>/dev/null || true)
+    url=$(git -C "$repo" remote get-url origin 2>/dev/null || true)
+    [ -z "$url" ] || GIT_TERMINAL_PROMPT=0 git -C "$repo" fetch --quiet --prune origin ||
+      echo "fetch failed, using what is already here"
+    base=$(git -C "$repo" symbolic-ref --quiet --short refs/remotes/origin/HEAD ||
+      git -C "$repo" symbolic-ref --quiet --short HEAD || echo HEAD)
+    all=$(just -f {{justfile()}} root={{quote(root)}} _worktrees "$name")
+    git -C "$repo" worktree prune
+    removed=0
+
+    merged() {
+      local head heads
+      # a new branch is also an ancestor of the base, so require a commit made on it
+      if git -C "$repo" merge-base --is-ancestor "$tip" "$base" &&
+        git -C "$repo" reflog show --format=%gs "refs/heads/$branch" | grep '^commit' >/dev/null; then
+        return 0
+      fi
+      # squash and rebase merges only show in the pull request
+      [[ $url == *github.com* ]] || return 1
+      heads=$(cd "$repo" && gh pr list --state merged --head "$branch" --base "${base#origin/}" \
+        --json headRefOid --jq '.[].headRefOid') ||
+        { echo "$name/$branch: could not ask GitHub"; return 1; }
+      for head in $heads; do
+        [ "$tip" = "$head" ] && return 0
+        git -C "$repo" merge-base --is-ancestor "$tip" "$head" 2>/dev/null && return 0
+      done
+      return 1
+    }
+
+    # fd 3, so that gh cannot eat the list
+    while IFS=$'\t' read -r _ dir branch <&3; do
+      [ -d "$dir" ] && [ "$branch" != "${base#origin/}" ] || continue
+      tip=$(git -C "$repo" rev-parse --quiet --verify "refs/heads/$branch") || continue
+      merged || continue
+      if [ "$dir" = "$here" ]; then
+        echo "kept $name/$branch: you are in it"
+      elif [ -n "$(git -C "$dir" status --porcelain)" ]; then
+        echo "kept $name/$branch: uncommitted changes"
+      elif id=$(herdr worktree open --cwd "$repo" --branch "$branch" --no-focus | jq -r '.result.workspace.workspace_id') &&
+        herdr worktree remove --workspace "$id" >/dev/null; then
+        echo "removed $name/$branch"
+        removed=$((removed + 1))
+      else
+        echo "kept $name/$branch: could not remove it"
+      fi
+    done 3<<<"$all"
+    echo "$removed merged worktree(s) removed"
+
 # Remove a worktree; refuses if it has uncommitted changes
 wt-rm repo branch:
     #!/usr/bin/env bash

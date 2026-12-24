@@ -36,9 +36,15 @@ and herdr layout. Running processes stop. Pass the same `mem=` and `key=` you ga
 The push guard sets `core.hooksPath`, so `pre-commit install` refuses. Run
 `env -u GIT_CONFIG_COUNT pre-commit install` in the box instead.
 
-Inside a herdr pane: `just add <url>`, `just wt <repo> <branch>`, `just wt-rm <repo> <branch>`,
-`just remove <repo>`, `just panel`. In a repo with its own justfile, use
-`just -f /devbox/justfile <command>`. The Mac commands refuse to run inside the box.
+Inside a herdr pane: `just add <url>`, `just wt <repo> <branch>`, `just wt-ls`,
+`just wt-rm <repo> <branch>`, `just wt-clean <repo>`, `just remove <repo>`, `just panel`. In a repo with
+its own justfile, use `just -f /devbox/justfile <command>`. The Mac commands refuse to run inside
+the box.
+
+`just wt-clean <repo>` fetches the repo, then removes its worktrees whose branch is merged into
+the default branch, including squash and rebase merges of GitHub pull requests. It keeps the
+branches, and keeps any worktree that has uncommitted changes or that you run it from. Ignored
+files in a removed worktree are deleted.
 
 Also: `just down` stops the box, `just check` tests SSH and access. To change memory or
 the image: `just destroy`, then `just mem=6G setup`.
