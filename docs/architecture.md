@@ -119,8 +119,8 @@ herdr plugins cannot draw native buttons, so `ui.sh` shows clickable `fzf` scree
    in the same pane. Diff lists uncommitted files, including new ones, and reloads when
    the tree changes.
 3. **Review** sends everything changed since the branch left the default branch, committed
-   or not, to `omp -p` with only `read`, `grep` and `glob`. The result must match
-   `schema.json`.
+   or not, to `omp -p` with only `read`, `grep` and `glob`, and URL fetching off. The
+   result must match `schema.json`.
 4. Findings end in a verdict. **Approve** records it and commits nothing. **Reject** sends
    your comments and the open findings back to the tab's agent, or the workspace's only one.
 5. **Worktree** passes an explicit path, because herdr's own layout cannot produce

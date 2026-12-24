@@ -255,7 +255,9 @@ review)
   [ -n "$diff" ] || { pause "No changes to review."; exit 1; }
   echo "Reviewing with omp (read-only tools)..."
   out=$(mktemp)
+  # the diff is untrusted: review.yml stops it from having URLs fetched
   if printf '%s\n' "$diff" | omp -p --no-session --no-tools --tools read,grep,glob \
+      --config "$(dirname "$SELF")/review.yml" \
       --output-schema "$(dirname "$SELF")/schema.json" \
       "Review the diff in this message by the rules below. Give each file path relative to the repository root and the line number in the new version.
 
