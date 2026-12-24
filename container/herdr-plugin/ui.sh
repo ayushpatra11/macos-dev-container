@@ -24,12 +24,17 @@ base() {
   done
   git rev-parse HEAD
 }
-changed() { { git diff --name-only "$1"; git ls-files --others --exclude-standard; } | sort -u; }
+changed() {
+  {
+    git -c core.quotePath=false diff --no-renames --name-only "$1"
+    git -c core.quotePath=false ls-files --others --exclude-standard
+  } | sort -u
+}
 file_diff() {
-  if git ls-files --error-unmatch -- "$2" >/dev/null 2>&1; then
-    git diff "$1" -- "$2"
-  else
+  if [ -n "$(git ls-files --others --exclude-standard -- "$2")" ]; then
     git diff --no-index -- /dev/null "$2"
+  else
+    git diff --no-renames "$1" -- "$2"
   fi
 }
 pretty() {
@@ -65,7 +70,14 @@ files() {
   changed "$from"
 }
 # Reload the panel when the working tree changes
-state() { { git rev-parse HEAD; git status --porcelain; git diff; } 2>/dev/null | cksum; }
+state() {
+  {
+    git rev-parse HEAD
+    git status --porcelain
+    git diff
+    git ls-files --others --exclude-standard -z | xargs -0 -r cksum
+  } 2>/dev/null | cksum
+}
 
 case "${1:-}" in
 open)
@@ -226,14 +238,14 @@ review)
   out=$(mktemp)
   if printf '%s\n' "$diff" | omp -p --no-session --no-tools --tools read,grep,glob \
       --output-schema "$(dirname "$SELF")/schema.json" \
-      "$(cat "$(dirname "$SELF")/../skills/code-review/SKILL.md")
+      "Review the diff in this message by the rules below. Give each file path relative to the repository root and the line number in the new version.
 
-Review the diff below by these rules. Give each file path relative to the repository root and the line number in the new version." >"$out" &&
+$(cat "$(dirname "$SELF")/../skills/code-review/SKILL.md")" >"$out" &&
     jq -e '.findings | type == "array"' "$out" >/dev/null 2>&1; then
     mv "$out" "$(findings_file)"
     exit 0
   fi
-  pause "The review failed. Is omp logged in? Run omp, then /login."
+  pause "The review failed; see the error above. If it is about login, run omp, then /login."
   exit 1
   ;;
 
