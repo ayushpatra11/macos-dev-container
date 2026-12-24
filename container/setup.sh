@@ -19,12 +19,12 @@ login=$(gh api user --jq .login)
 name=$(gh api user --jq '.name // .login')
 email=$(gh api user --jq '.email // "\(.id)+\(.login)@users.noreply.github.com"')
 key=$1 # chosen on the Mac by `just setup`
-ssh-add -L | grep -qxF "$key" || { echo "the forwarded agent does not offer the Mac's key" >&2; exit 1; }
+grep -qxF "$key" < <(ssh-add -L) || { echo "the forwarded agent does not offer the Mac's key" >&2; exit 1; }
 read -r type blob _ <<<"$key"
 
 # Upload the Touch ID public key if GitHub lacks it. The admin scopes this
 # needs would let anything in the box add keys, so drop them straight after.
-registered() { gh api --paginate "users/$login/$1" --jq '.[].key' | grep -qxF "$type $blob"; }
+registered() { grep -qxF "$type $blob" < <(gh api --paginate "users/$login/$1" --jq '.[].key'); }
 missing=()
 registered keys || missing+=(authentication)
 registered ssh_signing_keys || missing+=(signing)
@@ -42,14 +42,14 @@ if [ ${#missing[@]} -gt 0 ]; then
   trap - EXIT
   drop_scopes
 fi
-if gh api -i user | grep -i '^x-oauth-scopes:' | grep -q 'admin:'; then
+if grep -qi '^x-oauth-scopes:.*admin:' < <(gh api -i user); then
   echo "WARNING: the box's GitHub token still has admin scopes." >&2
   echo "Revoke GitHub CLI at https://github.com/settings/applications and run setup again." >&2
   exit 1
 fi
 
 # Trust GitHub's SSH host keys, fetched over HTTPS
-mkdir -p -m 700 ~/.ssh
+install -d -m 700 ~/.ssh
 ssh-keygen -F github.com >/dev/null 2>&1 ||
   gh api meta --jq '.ssh_keys[] | "github.com \(.)"' >> ~/.ssh/known_hosts
 

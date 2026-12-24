@@ -46,6 +46,7 @@ flowchart LR
 | `container/skills/` | omp skills, linked to `~/.omp/agent/skills` |
 | `container/rules.md` | Short rules omp always sees, linked to `~/.omp/agent/RULES.md` |
 | `container/git-hooks/` | Git hooks for every repo: block unverified pushes, then run the repo's own hook |
+| `.github/workflows/lint.yml` | CI: ShellCheck on the shell scripts, for pull requests and `main` |
 
 `container/` is mounted read-only at `/devbox`, and `setup` refuses to run from a checkout
 under `~/dev/git`, so the box cannot change its own setup scripts.

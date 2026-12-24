@@ -53,7 +53,7 @@ mode_file() { echo "${TMPDIR:-/tmp}/devbox-mode-$1"; }
 port_file() { echo "${TMPDIR:-/tmp}/devbox-port-$1"; }
 # Add a panel unless there is one in the tab, or in the workspace when no tab is given
 ensure_panel() { # workspace [tab pane]
-  local panes pane dir new lock=${TMPDIR:-/tmp}/devbox-panel-$1
+  local panes pane dir lock=${TMPDIR:-/tmp}/devbox-panel-$1
   # a killed run leaves its lock behind
   find "$lock" -maxdepth 0 -mmin +1 -exec rmdir {} \; 2>/dev/null
   mkdir "$lock" 2>/dev/null || return 0
@@ -159,9 +159,10 @@ panel)
   screen() { # extra header rows, then fzf options
     local rows=$1 click
     shift
+    # shellcheck disable=SC2016  # fzf's shell expands it
     click='case $FZF_CLICK_HEADER_WORD in'
     for word in Diff Review Findings Worktree Approve Reject Open Dismiss; do
-      click+=" '[$word]') echo 'print($(tr A-Z a-z <<<"$word"))+accept';;"
+      click+=" '[$word]') echo 'print($(tr '[:upper:]' '[:lower:]' <<<"$word"))+accept';;"
     done
     click+=' esac'
     fzf --layout=reverse --no-info --listen \
@@ -184,13 +185,13 @@ $rows" \
       review)
         clear
         printf '[Diff]  [Review]  [Findings]  [Worktree]\n\n'
-        bash "$SELF" review && mode=findings || mode=diff
+        bash "$SELF" review && mode=findings || mode='diff'
         continue
         ;;
       findings)
         if [ ! -f "$json" ]; then
           pause "No review yet. Press Review first."
-          mode=diff
+          mode='diff'
           continue
         fi
         list=$(jq -r '.findings | to_entries[] | select(.value.status != "dismissed") |
@@ -226,7 +227,7 @@ $rows" \
         verdict approved
         clear
         pause "Approved. Nothing was committed: commit it yourself or ask the agent to."
-        mode=diff
+        mode='diff'
         ;;
       reject)
         clear
@@ -240,7 +241,7 @@ $rows" \
 $notes
 $found"; then
           verdict rejected
-          mode=diff
+          mode='diff'
         fi
         ;;
       *) sleep 0.3 ;;
@@ -282,6 +283,7 @@ worktree)
   enter_repo
   root=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
   # Enter takes the typed text, so a new name is not replaced by a fuzzy match
+  # shellcheck disable=SC2016  # fzf's shell expands it
   branch=$(git branch --format='%(refname:short)' |
     fzf --layout=reverse --header 'Type a new branch name, or pick one (Tab copies it), then Enter' \
       --bind 'tab:replace-query' \
