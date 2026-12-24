@@ -30,7 +30,8 @@ write no headings:
   template asks.
 - Mention a risk, breaking change, migration, security impact or something important left
   untested in one sentence, and only when there is one.
-- Wrap prose at 72 columns, because it often becomes the commit body.
+- Do not hard-wrap: one line per paragraph or list item. GitHub shows every newline in a
+  description as a line break. The 72-column limit is for commit messages only.
 
 Add `## Backport` when the project keeps release branches.
 
