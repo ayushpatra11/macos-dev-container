@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get update && apt-get install -y --no-install-recommends gh \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u ${HOST_UID} -s /bin/bash dev \
-    && echo "alias j='just -f /devbox/justfile'" >> /etc/bash.bashrc
+    && ln -s /devbox/justfile /justfile
 ENV HOME=/home/dev LANG=C.UTF-8 SHELL=/bin/bash PATH=/home/dev/.local/bin:/usr/local/bin:/usr/bin:/bin
 # command scope, so a repository's own core.hooksPath cannot turn the push guard off
 ENV GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/devbox/git-hooks

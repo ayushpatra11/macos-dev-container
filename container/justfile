@@ -1,7 +1,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 root := "/work/git"
 
-# List these commands (also what plain `j` does)
+# List these commands (also what plain `just` does)
 help:
     @just -f {{justfile()}} --list --unsorted
 

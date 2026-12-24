@@ -40,7 +40,7 @@ flowchart LR
 | `justfile` | Mac commands: create, open, upgrade, stop |
 | `Containerfile` | Ubuntu 26.04 image with build tools, `gh`, `fzf`, `delta` and the `dev` user |
 | `container/setup.sh` | Runs inside the box: installs herdr and omp, logs in to GitHub, configures git |
-| `container/justfile` | Repo and worktree commands, run as `j` |
+| `container/justfile` | Box commands, linked to `/justfile` so `just` finds them |
 | `container/herdr-config.toml` | herdr settings and keys |
 | `container/herdr-plugin/` | Review panel, diff, review, findings, new worktree |
 | `container/skills/` | omp skills, linked to `~/.omp/agent/skills` |

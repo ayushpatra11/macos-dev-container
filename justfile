@@ -1,3 +1,6 @@
+# lets `just` in the box reach its own recipes from this checkout
+set fallback := true
+
 # macOS's own tool and agent; the Touch ID key lives in the Secure Enclave
 ssh_add := "/usr/bin/ssh-add"
 mem := "4G"
@@ -11,7 +14,7 @@ help:
     @echo "On your Mac: just <command>"
     @just -f "{{justfile()}}" --list --unsorted --list-heading ''
     @echo
-    @echo "In a herdr pane: j <command>"
+    @echo "In a herdr pane: just <command>"
     @just -f "{{justfile_directory()}}/container/justfile" --list --unsorted --list-heading ''
     @echo
     @echo "herdr keys, after ctrl+b:"
@@ -20,7 +23,7 @@ help:
     @echo "    shift+o  open worktree  shift+k  remove worktree"
 
 # Build, create and configure the box (safe to re-run)
-setup:
+setup: _assert-host
     #!/usr/bin/env bash
     set -euo pipefail
     keys=$(just key="{{key}}" _key)
@@ -41,7 +44,7 @@ setup:
     echo "done: run 'just herdr'"
 
 # Pull this repo from GitHub, then rebuild the box and reinstall everything
-upgrade:
+upgrade: _assert-host
     #!/usr/bin/env bash
     set -euo pipefail
     [ -z "$(git status --porcelain)" ] || { echo "commit or stash your changes first"; exit 1; }
@@ -50,7 +53,7 @@ upgrade:
     just mem="{{mem}}" key="{{key}}" _reinstall
 
 # Replace the container, keeping repos, sessions, logins and herdr layout
-refresh:
+refresh: _assert-host
     #!/usr/bin/env bash
     set -euo pipefail
     just key="{{key}}" _key >/dev/null
@@ -71,6 +74,10 @@ _reinstall:
     container builder stop
     just _remove
     just mem="{{mem}}" key="{{key}}" setup
+
+# /devbox only exists in the box
+_assert-host:
+    @[ ! -d /devbox ] || { echo "run this on your Mac, not in the box" >&2; exit 1; }
 
 # Print the Touch ID public key to use; the private key stays on the Mac
 _key:
@@ -123,31 +130,31 @@ _start: _agent
     container exec -u root devbox chown dev /var/host-services/ssh-auth.sock
 
 # Open the herdr session inside the box, starting the box if needed
-herdr: _start
+herdr: _assert-host _start
     {{run}} {{sized}} herdr
 
 # Clone a repo into the box and open its workspace
-add-repo url: _start
+add-repo url: _assert-host _start
     {{run}} {{sized}} just -f /devbox/justfile add {{quote(url)}}
 
 # Close a repo's workspace and move the repo to .trash
-remove-repo name: _start
+remove-repo name: _assert-host _start
     {{run}} {{sized}} just -f /devbox/justfile remove {{quote(name)}}
 
 # Update herdr workspaces after changing repos by hand
-sync-repos: _start
+sync-repos: _assert-host _start
     {{run}} {{sized}} just -f /devbox/justfile sync
 
 # Check the key, GitHub login and workspace access
-check: _start
+check: _assert-host _start
     {{run}} ssh-add -L
     -{{run}} ssh -T git@github.com
     {{run}} bash -c 'ls -ld /work/git/repos && touch /work/git/.write-test && rm /work/git/.write-test && echo "workspace is writable"'
 
 # Stop the box
-down:
+down: _assert-host
     container stop devbox
 
 # Delete the container, keeping repos and logins; run setup to recreate it
-destroy: down
+destroy: _assert-host down
     container delete devbox
