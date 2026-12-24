@@ -87,9 +87,14 @@ open)
     open_pane worktree "${dir:-$PWD}"
     exit
   fi
+  # written first, so that a panel opened now starts in this view
+  if [ "$2" = panel ]; then
+    rm -f "$(mode_file "$ws")"
+  else
+    echo "$2" >"$(mode_file "$ws")"
+  fi
   ensure_panel "$ws"
   [ "$2" = panel ] && exit 0
-  echo "$2" >"$(mode_file "$ws")"
   curl -s "localhost:$(cat "$(port_file "$ws")" 2>/dev/null)" -d 'print(switch)+accept' >/dev/null
   ;;
 
@@ -130,7 +135,9 @@ panel)
   me=$(printf %q "$SELF")
   ws=${HERDR_WORKSPACE_ID:-none}
   json=$(findings_file)
-  mode=diff
+  # an old request must not start a review by surprise
+  mode=$(find "$(mode_file "$ws")" -mmin -1 -exec cat {} + 2>/dev/null)
+  mode=${mode:-diff}
   rm -f "$(mode_file "$ws")"
   # send text to the agent working in this workspace
   tell() {
@@ -192,7 +199,10 @@ $rows" \
     i=${line%% *}
     case "$action" in
       diff | review | findings) mode=$action ;;
-      switch) mode=$(cat "$(mode_file "$ws")" 2>/dev/null || echo "$mode") ;;
+      switch)
+        mode=$(cat "$(mode_file "$ws")" 2>/dev/null || echo "$mode")
+        rm -f "$(mode_file "$ws")"
+        ;;
       worktree) open_pane worktree "$PWD" ;;
       open)
         [ "${i:--1}" -ge 0 ] || continue
