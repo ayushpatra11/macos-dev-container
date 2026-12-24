@@ -5,7 +5,12 @@ hook=${0##*/}
 # the hooks directory git would use without the image's override
 dir=$(env -u GIT_CONFIG_COUNT git config --type=path core.hooksPath || true)
 if [ -z "$dir" ] || [ "$dir" -ef "${0%/*}" ]; then
-  dir=$(git rev-parse --git-common-dir)/hooks
+  # git init fires reference-transaction before there is a repository
+  if ! dir=$(git rev-parse --git-common-dir 2>/dev/null); then
+    [ "$hook" != pre-push ] && exit 0
+    exit 1
+  fi
+  dir+=/hooks
 fi
 own=$dir/$hook
 
