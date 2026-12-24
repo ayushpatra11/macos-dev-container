@@ -15,32 +15,29 @@ never over 72. It often becomes the squash commit subject.
 
 ## Description
 
-Wrap prose at 72 columns, because it often becomes the commit body. URLs, tables, code
-blocks and checklists may run over. Without a template, use:
+Keep it as short as it can be while a person can still follow it. Without a template,
+write no headings:
 
-    ## Description
+    One or two plain sentences: what this changes and why.
 
-    The problem and why it matters.
-
-    ## Solution
-
-    What changed, and the choices a reviewer should question.
-
-    ## Testing
-
-    The commands run and their results.
-
-    ## Issue
+    - The few changes a reviewer needs to know about
 
     Fixes: #123
+
+- Most pull requests need under ten lines. A small one needs no list.
+- Plain words, as you would tell a colleague. Do not list files or retell the diff.
+- No testing section, test steps, commands or results. Add them only if the user or the
+  template asks.
+- Mention a risk, breaking change, migration, security impact or something important left
+  untested in one sentence, and only when there is one.
+- Wrap prose at 72 columns, because it often becomes the commit body.
 
 Add `## Backport` when the project keeps release branches.
 
 ## Rules
 
-- Write for a reader who has not seen the conversation. Keep it short.
-- Claim only what was run. State what is untested.
-- Call out breaking changes, migrations and security impact.
+- Write for a reader who has not seen the conversation.
+- Claim nothing you did not check.
 - Keep one topic per pull request; split large ones.
 - Before handing over: run tests and linters, and review your own diff with the
   `code-review` skill.

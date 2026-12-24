@@ -79,7 +79,7 @@ changes in this repo.
 | `testing` | Tests that fail without the change |
 | `git-boundaries` | The agent commits and pushes when asked, only signed with Touch ID |
 | `commit-hygiene` | Conventional Commits 1.0.0, 50/72 |
-| `pull-request` | Title, description wrapped at 72, honest test notes |
+| `pull-request` | Title and a short, plain description, no test steps |
 | `code-review` | What to check and how to report; also drives the review button |
 
 The user commits and pushes, or asks the agent to; each signature and push still needs
