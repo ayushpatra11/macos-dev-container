@@ -66,11 +66,6 @@ ensure_panel() { # workspace [tab pane]
 }
 findings_file() { echo "$(git rev-parse --absolute-git-dir)/devbox-findings.json"; }
 
-files() {
-  local from
-  from=$(base)
-  changed "$from"
-}
 # Reload the panel when the working tree changes
 state() {
   {
@@ -117,7 +112,7 @@ startup)
     while read -r ws; do ensure_panel "$ws"; done
   ;;
 
-list) files ;;
+list) changed HEAD ;;
 
 watch)
   me=$(printf %q "$SELF")
@@ -131,7 +126,7 @@ watch)
   done
   ;;
 
-preview) file_diff "${DEVBOX_BASE:-$(base)}" "$2" | pretty ;;
+preview) file_diff HEAD "$2" | pretty ;;
 
 panel)
   enter_repo
@@ -172,10 +167,10 @@ $rows" \
     line=
     case $mode in
       diff)
-        result=$(screen "$(git branch --show-current) · changed files" --track \
+        result=$(screen "$(git branch --show-current) · uncommitted files" --track \
           --preview "bash $me preview {}" --preview-window 'down,75%,wrap' \
           --bind "start:+execute-silent(bash $me watch >/dev/null 2>&1 &)" \
-          --bind "enter:execute(bash $me preview {} | less -R)" < <(files))
+          --bind "enter:execute(bash $me preview {} | less -R)" < <(changed HEAD))
         ;;
       review)
         clear
@@ -220,7 +215,7 @@ $rows" \
       approve)
         verdict approved
         clear
-        pause "Approved. Nothing was committed: commit and push it yourself."
+        pause "Approved. Nothing was committed: commit it yourself or ask the agent to."
         mode=diff
         ;;
       reject)

@@ -115,10 +115,11 @@ herdr plugins cannot draw native buttons, so `ui.sh` shows clickable `fzf` scree
    pane; `just panel` or `shift+a` adds one to any other tab. After a server restart the plugin
    replaces the restored, empty panels with one per workspace.
 2. The buttons stay on top; **Diff**, **Review** and **Findings** swap the view below them
-   in the same pane. Diff lists files changed since the branch left the default branch,
-   including uncommitted and new ones, and reloads when the tree changes.
-3. **Review** sends that diff to `omp -p` with only `read`, `grep` and `glob`. The result
-   must match `schema.json`.
+   in the same pane. Diff lists uncommitted files, including new ones, and reloads when
+   the tree changes.
+3. **Review** sends everything changed since the branch left the default branch, committed
+   or not, to `omp -p` with only `read`, `grep` and `glob`. The result must match
+   `schema.json`.
 4. Findings end in a verdict. **Approve** records it and commits nothing. **Reject** sends
    your comments and the open findings back to the workspace's agent.
 5. **Worktree** passes an explicit path, because herdr's own layout cannot produce

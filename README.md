@@ -64,14 +64,14 @@ view below them changes in place.
 
 | Button | Keys (after `ctrl+b`) | Shows |
 |---|---|---|
-| Diff | `shift+v` | Changed files and the selected diff, updated as the agent edits |
-| Review | `shift+c` | omp reviewing the diff, then its findings |
+| Diff | `shift+v` | Uncommitted files and the selected diff, updated as the agent edits |
+| Review | `shift+c` | omp reviewing all changes since the default branch, then its findings |
 | Findings | `shift+f` | The last review's findings |
 | Worktree | `shift+g` | A popup to create `~/dev/git/worktrees/<repo>-wt/<branch>` |
 
 The keys act on the current tab's panel, and `ctrl+b z` zooms it. With findings:
 
-- **Approve** records your verdict. It commits nothing; you commit and push yourself.
+- **Approve** records your verdict. It commits nothing; commit yourself or ask the agent.
 - **Reject** takes your comments and sends them, with the open findings, to the agent.
 - **Open** shows the line; **Dismiss** drops a finding.
 
