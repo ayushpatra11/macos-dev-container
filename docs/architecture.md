@@ -45,7 +45,7 @@ flowchart LR
 | `container/herdr-plugin/` | Review panel, diff, review, findings, new worktree |
 | `container/skills/` | omp skills, linked to `~/.omp/agent/skills` |
 | `container/rules.md` | Short rules omp always sees, linked to `~/.omp/agent/RULES.md` |
-| `container/git-hooks/` | Global git hooks: block unverified pushes, then run the repo's own hook |
+| `container/git-hooks/` | Git hooks for every repo: block unverified pushes, then run the repo's own hook |
 
 `container/` is mounted read-only at `/devbox`, so the box cannot change its own setup
 scripts.
@@ -85,7 +85,9 @@ changes in this repo.
 The user commits and pushes; the agent is told not to. Commits and tags carry SSH
 signatures from the Touch ID key, which GitHub shows as Verified. They are not OpenPGP
 (GPG) signatures. The `pre-push` hook refuses new commits that do not verify against
-`~/.ssh/allowed_signers`.
+`~/.ssh/allowed_signers`. The image sets `core.hooksPath` through `GIT_CONFIG_*`, which
+outranks a repository's own setting (Husky's, for one); the hook then runs the repository's
+client hooks from wherever that setting points.
 
 None of this is enforced against a hostile agent: it can skip local hooks, and GitHub
 signs commits made through its API with the `gh` token, so "Require signed commits" does

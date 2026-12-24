@@ -61,7 +61,6 @@ git config --global commit.gpgsign true
 git config --global tag.gpgsign true
 echo "$email namespaces=\"git\" $type $blob" > ~/.ssh/allowed_signers
 git config --global gpg.ssh.allowedSignersFile ~/.ssh/allowed_signers
-git config --global core.hooksPath /devbox/git-hooks
 git config --global url."git@github.com:".pushInsteadOf "https://github.com/"
 
 # First run: omp's own wizard for the model provider and preferences

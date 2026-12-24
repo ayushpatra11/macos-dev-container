@@ -33,6 +33,9 @@ grant the permission and one to remove it. It is safe to re-run.
 `just refresh` replaces the container and reruns setup, keeping repos, sessions, logins
 and herdr layout. Running processes stop.
 
+The push guard sets `core.hooksPath`, so `pre-commit install` refuses. Run
+`env -u GIT_CONFIG_COUNT pre-commit install` in the box instead.
+
 Inside a herdr pane: `j add <url>`, `j wt <repo> <branch>`, `j wt-rm <repo> <branch>`, `j remove <repo>`.
 
 Also: `just down` stops the box, `just check` tests SSH and access. To change memory or
