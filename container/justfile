@@ -1,0 +1,84 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+root := "/work/git"
+
+# List these commands (also what plain `j` does)
+help:
+    @just -f {{justfile()}} --list --unsorted
+
+# Clone a repo (HTTPS or SSH URL) and open its workspace
+add url:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    url={{quote(url)}}
+    name=${url%/}
+    name=${name##*/}
+    name=${name##*:}
+    name=${name%.git}
+    case "$name" in ""|.|..) echo "cannot get a repo name from: $url"; exit 1 ;; esac
+    repo="{{root}}/repos/$name"
+    if [ -e "$repo" ]; then
+      echo "$name is already there"
+    elif ! GIT_TERMINAL_PROMPT=0 git clone -- "$url" "$repo"; then
+      # a private GitHub repo over HTTPS: use the SSH key instead
+      case "$url" in
+        https://github.com/*) echo "retrying over SSH"; git clone -- "git@github.com:${url#https://github.com/}" "$repo" ;;
+        *) exit 1 ;;
+      esac
+    fi
+    just -f {{justfile()}} root={{quote(root)}} sync
+
+# Match herdr workspaces to the repos on disk
+sync:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shopt -s nullglob
+    if ! herdr workspace list >/dev/null 2>&1; then
+      nohup herdr server >/dev/null 2>&1 &
+      for _ in {1..50}; do herdr workspace list >/dev/null 2>&1 && break; sleep 0.1; done
+    fi
+    # close workspaces whose repo or worktree is gone
+    herdr pane list | jq -r '.result.panes[] | "\(.workspace_id)\t\(.cwd)"' |
+      while IFS=$'\t' read -r ws dir; do
+        dir=${dir% (deleted)}
+        case "$dir" in
+          "{{root}}"/repos/*|"{{root}}"/worktrees/*|"{{root}}"/.trash/*) ;;
+          *) continue ;;
+        esac
+        if [ ! -d "$dir" ] || [[ $dir == "{{root}}"/.trash/* ]]; then
+          herdr workspace close "$ws" >/dev/null 2>&1 || true
+        fi
+      done
+    for git in "{{root}}"/repos/*/.git; do
+      repo=$(dirname "$git")
+      id=$(herdr worktree list --cwd "$repo" | jq -r '.result.source.source_workspace_id // empty')
+      [ -n "$id" ] || herdr workspace create --cwd "$repo" --label "$(basename "$repo")" --no-focus >/dev/null
+    done
+
+# Create a worktree and its workspace
+wt repo branch:
+    @b="{{branch}}"; herdr worktree create --cwd "{{root}}/repos/{{repo}}" --branch "$b" \
+      --path "{{root}}/worktrees/{{repo}}-wt/${b//\//-}" --no-focus | jq -r '.result.worktree.path'
+
+# Remove a worktree; refuses if it has uncommitted changes
+wt-rm repo branch:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    id=$(herdr worktree open --cwd "{{root}}/repos/{{repo}}" --branch "{{branch}}" --no-focus | jq -r '.result.workspace.workspace_id')
+    herdr worktree remove --workspace "$id" >/dev/null
+    echo "removed {{repo}}/{{branch}} (branch kept)"
+
+# Close a repo's workspace and move the repo to .trash
+remove repo:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name={{quote(repo)}}
+    case "$name" in ""|.|..|*/*) echo "not a repo name: $name"; exit 1 ;; esac
+    repo="{{root}}/repos/$name"
+    [ -d "$repo/.git" ] || { echo "no such repo: $name"; exit 1; }
+    [ "$(git -C "$repo" worktree list | wc -l)" -eq 1 ] || { echo "remove its worktrees first"; exit 1; }
+    just -f {{justfile()}} root={{quote(root)}} sync
+    id=$(herdr worktree list --cwd "$repo" | jq -r '.result.source.source_workspace_id // empty')
+    [ -z "$id" ] || herdr workspace close "$id" >/dev/null
+    mkdir -p "{{root}}/.trash"
+    mv "$repo" "{{root}}/.trash/$name-$(date +%Y%m%d-%H%M%S)"
+    echo "removed $name (moved to .trash)"

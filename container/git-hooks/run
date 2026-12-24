@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Global git hook: refuses to push unverified commits, then runs the repository's own hook.
+set -euo pipefail
+hook=${0##*/}
+own=$(git rev-parse --git-common-dir)/hooks/$hook
+
+if [ "$hook" != pre-push ]; then
+  [ -x "$own" ] && exec "$own" "$@"
+  exit 0
+fi
+
+refs=$(cat)
+while read -r _ sha _ _; do
+  [[ $sha =~ [^0] ]] || continue
+  new=$(git log --format='%G? %h %s' "$sha" --not --remotes)
+  bad=$(grep -v '^G ' <<<"$new" || true)
+  if [ -n "$bad" ]; then
+    printf 'push refused, commits without a verified signature:\n%s\n' "$bad" >&2
+    exit 1
+  fi
+done <<<"$refs"
+[ -x "$own" ] && exec "$own" "$@" <<<"$refs"
+exit 0

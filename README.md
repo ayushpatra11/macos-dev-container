@@ -1,1 +1,89 @@
 # macos-dev-container
+
+A Linux dev box on macOS 26 using Apple's `container`, with a Touch ID SSH key held in the Mac's Secure Enclave.
+
+Run `just help` for every command. How it fits together: [docs/architecture.md](docs/architecture.md).
+
+## Setup
+
+Once, by hand:
+
+1. `brew install container just`
+2. Have a Touch ID SSH key in macOS's SSH agent (`ssh-add -L` shows an `sk-ecdsa-` line).
+   The recipes reload it after a reboot with `ssh-add -K -S /usr/lib/ssh-keychain.dylib`.
+   The private key stays in the Secure Enclave. With several such keys, pick one:
+   `just key=<text> setup`.
+
+Then, from this folder:
+
+    just setup
+
+On the first run omp's setup wizard opens; type `/exit` when done.
+
+This creates `~/dev/git`, builds the image, creates the container, and installs and
+configures herdr and omp. Inside the box it logs in with `gh` (open the printed URL on
+your Mac), sets your git name and email from your GitHub account, and adds your key to
+GitHub for authentication and signing. Adding the key takes two extra approvals: one to
+grant the permission and one to remove it. It is safe to re-run.
+
+## Daily use
+
+`just herdr` starts the box if needed and opens the session.
+
+`just refresh` replaces the container and reruns setup, keeping repos, sessions, logins
+and herdr layout. Running processes stop.
+
+Inside a herdr pane: `j add <url>`, `j wt <repo> <branch>`, `j wt-rm <repo> <branch>`, `j remove <repo>`.
+
+Also: `just down` stops the box, `just check` tests SSH and access. To change memory or
+the image: `just destroy`, then `just mem=6G setup`.
+
+## Repos
+
+From the Mac: `just add-repo <url>` (HTTPS or SSH) and `just remove-repo <name>`. Removing
+moves the repo to `~/dev/git/.trash` and refuses while it has worktrees. After deleting or
+copying repos by hand, run `just sync-repos`.
+
+## Review panel in herdr
+
+Each Git workspace has one panel on the right. The buttons stay on top and the view below
+them changes in place.
+
+| Button | Keys (after `ctrl+b`) | Shows |
+|---|---|---|
+| Diff | `shift+v` | Changed files and the selected diff, updated as the agent edits |
+| Review | `shift+c` | omp reviewing the diff, then its findings |
+| Findings | `shift+f` | The last review's findings |
+| Worktree | `shift+g` | A popup to create `~/dev/git/worktrees/<repo>-wt/<branch>` |
+
+`shift+a` brings the panel back if you close it, and `ctrl+b z` zooms it. With findings:
+
+- **Approve** records your verdict. It commits nothing; you commit and push yourself.
+- **Reject** takes your comments and sends them, with the open findings, to the agent.
+- **Open** shows the line; **Dismiss** drops a finding.
+
+herdr's own right-click "New worktree" still uses `worktrees/<repo>/<branch>`, so use the
+button or the key.
+
+## Upgrade
+
+    just upgrade
+
+Pulls this repo, rebuilds the image from scratch, replaces the container and reinstalls
+herdr and omp. Pass the same `mem=` and `key=` you gave `setup`.
+
+Kept: omp sessions, herdr layout and logins (in the `devbox-home` volume), and repos
+and worktrees (in `~/dev/git`). Lost: running processes, and anything installed by hand
+outside `/home/dev` and `/work/git`. Finish or pause agent work first.
+
+## Limits
+
+- The agent is told never to commit or push. That is a skill, not a block.
+- `gh` keeps its token in the box, where the agent can read it. With `repo` access it can
+  change your repositories, and commit to them through the API, without Touch ID.
+- `just upgrade` runs what it pulls from GitHub, and that token can push there. Read the
+  incoming changes first.
+- Worktrees record `/work/git/...` paths, so git does not work in them from the Mac side.
+- The box can write to `~/dev/git`, including git hooks and config. Running git there on
+  the Mac can run code the box planted.
+- Any process in the box can ask the agent to sign. Deny Touch ID prompts you did not cause.

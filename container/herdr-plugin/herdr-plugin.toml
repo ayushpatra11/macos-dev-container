@@ -1,0 +1,56 @@
+id = "devbox"
+name = "Devbox"
+version = "0.1.0"
+min_herdr_version = "0.9.5"
+description = "Buttons for diff, code review, findings and <repo>-wt worktrees"
+platforms = ["linux", "macos"]
+
+[[actions]]
+id = "panel"
+title = "Show review panel"
+command = ["bash", "ui.sh", "open", "panel"]
+
+[[actions]]
+id = "diff"
+title = "Diff"
+command = ["bash", "ui.sh", "open", "diff"]
+
+[[actions]]
+id = "review"
+title = "Code review"
+command = ["bash", "ui.sh", "open", "review"]
+
+[[actions]]
+id = "findings"
+title = "Review findings"
+command = ["bash", "ui.sh", "open", "findings"]
+
+[[actions]]
+id = "worktree"
+title = "New worktree"
+command = ["bash", "ui.sh", "open", "worktree"]
+
+[[startup]]
+command = ["bash", "ui.sh", "startup"]
+
+[[events]]
+on = "workspace.created"
+command = ["bash", "ui.sh", "ensure"]
+
+[[events]]
+on = "workspace.focused"
+command = ["bash", "ui.sh", "ensure"]
+
+[[panes]]
+id = "panel"
+title = "Review panel"
+placement = "split"
+command = ["bash", "-c", "exec bash \"$HERDR_PLUGIN_ROOT/ui.sh\" panel"]
+
+[[panes]]
+id = "worktree"
+title = "New worktree"
+placement = "popup"
+width = "60%"
+height = "60%"
+command = ["bash", "-c", "exec bash \"$HERDR_PLUGIN_ROOT/ui.sh\" worktree"]

@@ -1,0 +1,141 @@
+# Architecture
+
+A Linux dev box for running coding agents on macOS 26. It is one Apple `container`
+(a lightweight VM) that holds herdr, omp and your tools. Your Touch ID key stays on the Mac.
+
+> Status: not yet run end to end on real hardware. The herdr plugin was exercised in
+> herdr 0.9.5 on macOS with a stand-in for omp. The image build, SSH forwarding,
+> Touch ID signing from the box and the `gh` logins are untested.
+
+## Overview
+
+```mermaid
+flowchart LR
+  subgraph mac["Mac"]
+    just["justfile"]
+    agent["ssh-agent + Secure Enclave key"]
+    git["~/dev/git"]
+    repo["this repo: container/"]
+  end
+  subgraph box["devbox VM (user dev)"]
+    herdr["herdr server"]
+    omp["omp agent"]
+    plugin["devbox herdr plugin"]
+    home["/home/dev (volume devbox-home)"]
+  end
+  just -- "container CLI" --> box
+  agent -- "forwarded socket" --> box
+  git -- "read-write, /work/git" --> box
+  repo -- "read-only, /devbox" --> box
+  herdr --> omp
+  herdr --> plugin
+  plugin -- "review, fix" --> omp
+  box -- "network, unrestricted" --> net["GitHub, model provider"]
+```
+
+## Files
+
+| Path | Role |
+|---|---|
+| `justfile` | Mac commands: create, open, upgrade, stop |
+| `Containerfile` | Ubuntu 26.04 image with build tools, `gh`, `fzf`, `delta` and the `dev` user |
+| `container/setup.sh` | Runs inside the box: installs herdr and omp, logs in to GitHub, configures git |
+| `container/justfile` | Repo and worktree commands, run as `j` |
+| `container/herdr-config.toml` | herdr settings and keys |
+| `container/herdr-plugin/` | Review panel, diff, review, findings, new worktree |
+| `container/skills/` | omp skills, linked to `~/.omp/agent/skills` |
+| `container/rules.md` | Short rules omp always sees, linked to `~/.omp/agent/RULES.md` |
+| `container/git-hooks/` | Global git hooks: block unverified pushes, then run the repo's own hook |
+
+`container/` is mounted read-only at `/devbox`, so the box cannot change its own setup
+scripts.
+
+## Storage
+
+| Data | Lives in | Survives `upgrade` and `destroy` |
+|---|---|---|
+| Repos (`repos/`) and worktrees (`worktrees/<repo>-wt/<branch>`) | Mac `~/dev/git`, at `/work/git` | Yes |
+| omp sessions and login, `gh` token, git config, herdr layout | Volume `devbox-home` | Yes |
+| Review findings | The worktree's git directory, `devbox-findings.json` | Yes |
+| Running processes, other changes to the system | The container | No |
+
+`setup` copies `herdr-config.toml` over `~/.config/herdr/config.toml`, so make herdr
+changes in this repo.
+
+## Keys and GitHub
+
+- The private key is a Secure Enclave `sk-ecdsa` key held by macOS. `just` loads it into
+  the Mac's `ssh-agent` if needed, and `container --ssh` forwards that agent.
+- The forwarded socket is owned by root after every start. `_start` hands it to `dev`.
+- git signs commits with the key and pushes over SSH. Each signature asks for Touch ID.
+- `gh` logs in inside the box. It supplies your name and email, and uploads the public key
+  if GitHub lacks it, with a temporary admin permission that setup then removes.
+
+## Skills and commit signing
+
+| Skill | Covers |
+|---|---|
+| `code-standards` | Short names, few comments, project conventions first |
+| `testing` | Tests that fail without the change |
+| `git-boundaries` | The agent never commits or pushes |
+| `commit-hygiene` | Conventional Commits 1.0.0, 50/72 |
+| `pull-request` | Title, description wrapped at 72, honest test notes |
+| `code-review` | What to check and how to report; also drives the review button |
+
+The user commits and pushes; the agent is told not to. Commits and tags carry SSH
+signatures from the Touch ID key, which GitHub shows as Verified. They are not OpenPGP
+(GPG) signatures. The `pre-push` hook refuses new commits that do not verify against
+`~/.ssh/allowed_signers`.
+
+None of this is enforced against a hostile agent: it can skip local hooks, and GitHub
+signs commits made through its API with the `gh` token, so "Require signed commits" does
+not stop them. Options still open: log `gh` out after setup, or filter the forwarded agent
+so the box can sign but not log in.
+
+## Lifecycle
+
+| Command | What happens |
+|---|---|
+| `just setup` | Creates `~/dev/git`, builds the image, creates the volume and container if missing, runs `setup.sh` |
+| `just herdr` | Starts the box if needed, then attaches to herdr |
+| `just refresh` | Rebuilds with cache, stops herdr, replaces the container, runs `setup`. No `git pull` |
+| `just upgrade` | `git pull`, rebuilds without cache, stops herdr, replaces the container, runs `setup` |
+| `just add-repo <url>`, `just remove-repo <name>` | Clones or trashes a repo inside the box and syncs herdr workspaces |
+| `just sync-repos` | Opens missing workspaces and closes ones whose folder is gone |
+| `just down` | Stops the container |
+| `just destroy` | Deletes the container and keeps the data |
+
+## herdr plugin
+
+herdr plugins cannot draw native buttons, so `ui.sh` shows clickable `fzf` screens.
+
+1. Creating or focusing a Git workspace adds the **review panel** to the right of its first
+   pane. After a server restart the plugin replaces the restored, empty panels.
+2. The buttons stay on top; **Diff**, **Review** and **Findings** swap the view below them
+   in the same pane. Diff lists files changed since the branch left the default branch,
+   including uncommitted and new ones, and reloads when the tree changes.
+3. **Review** sends that diff to `omp -p` with only `read`, `grep` and `glob`. The result
+   must match `schema.json`.
+4. Findings end in a verdict. **Approve** records it and commits nothing. **Reject** sends
+   your comments and the open findings back to the workspace's agent.
+5. **Worktree** passes an explicit path, because herdr's own layout cannot produce
+   `<repo>-wt`.
+
+Neither verdict blocks a commit or a push.
+
+## Security boundaries
+
+The VM protects the rest of your Mac. These are the ways through it:
+
+- **Shared folder.** The box can write `~/dev/git`, including git hooks and config. Running
+  git or repo scripts there on the Mac can run code the box planted.
+- **SSH agent.** The box can ask to sign with any key in your Mac's agent. Only Touch ID
+  keys prompt. Deny prompts you did not cause.
+- **GitHub token.** The agent can read the `gh` token. With `repo` access it can change
+  your repositories and their protection rules without Touch ID.
+- **Upgrade.** `just upgrade` runs what it pulls from this repository on the Mac, and that
+  token can push here. Read incoming changes before upgrading.
+- **Network.** Outbound traffic is not filtered. NVIDIA OpenShell was considered for this
+  and is not included.
+
+Worktrees record `/work/git/...` paths, so git does not work in them from the Mac.
