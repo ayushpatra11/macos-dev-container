@@ -77,12 +77,13 @@ changes in this repo.
 |---|---|
 | `code-standards` | Short names, few comments, project conventions first |
 | `testing` | Tests that fail without the change |
-| `git-boundaries` | The agent never commits or pushes |
+| `git-boundaries` | The agent commits and pushes when asked, only signed with Touch ID |
 | `commit-hygiene` | Conventional Commits 1.0.0, 50/72 |
 | `pull-request` | Title, description wrapped at 72, honest test notes |
 | `code-review` | What to check and how to report; also drives the review button |
 
-The user commits and pushes; the agent is told not to. Commits and tags carry SSH
+The user commits and pushes, or asks the agent to; each signature and push still needs
+the user's Touch ID. Commits and tags carry SSH
 signatures from the Touch ID key, which GitHub shows as Verified. They are not OpenPGP
 (GPG) signatures. The `pre-push` hook refuses new commits that do not verify against
 `~/.ssh/allowed_signers`. The image sets `core.hooksPath` through `GIT_CONFIG_*`, which

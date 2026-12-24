@@ -1,6 +1,6 @@
 ---
 name: commit-hygiene
-description: Write commit messages with Conventional Commits 1.0.0 and the 50/72 rule, and split changes well. Use when preparing a commit message for the user.
+description: Write commit messages with Conventional Commits 1.0.0 and the 50/72 rule, and split changes well. Use when committing or preparing a commit message.
 ---
 
 # Commit hygiene
@@ -40,7 +40,6 @@ Conventional Commits 1.0.0: https://www.conventionalcommits.org/en/v1.0.0/
 
 ## Who commits
 
-The user. Do not commit, amend or rebase: see `git-boundaries`. Every commit must be
-signed, so never suggest `--no-gpg-sign` or `--no-verify`. Add a `Signed-off-by` trailer
-only when the project requires the DCO, and tell the user: a sign-off is their legal
-statement.
+The user, or you when they ask: see `git-boundaries`. Every commit must be signed, so
+never use or suggest `--no-gpg-sign` or `--no-verify`. Add a `Signed-off-by` trailer only
+when the project requires the DCO, and tell the user: a sign-off is their legal statement.

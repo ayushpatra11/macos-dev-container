@@ -44,6 +44,6 @@ Add `## Backport` when the project keeps release branches.
 - Keep one topic per pull request; split large ones.
 - Before handing over: run tests and linters, and review your own diff with the
   `code-review` skill.
-- Do not push, open or merge. Give the user the title, the description and the commands
-  (see `git-boundaries`).
+- Push and open the pull request only when asked (see `git-boundaries`); otherwise give the
+  user the title and the description. Never merge.
 - Never sign a CLA or tick a checklist item for the user.

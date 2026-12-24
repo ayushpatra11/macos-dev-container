@@ -94,7 +94,8 @@ outside `/home/dev` and `/work/git`. Finish or pause agent work first.
 
 ## Limits
 
-- The agent is told never to commit or push. That is a skill, not a block.
+- The agent is told to commit and push only when asked, and only signed. That is a skill,
+  not a block; the `pre-push` hook refuses unverified commits but can be skipped.
 - `gh` keeps its token in the box, where the agent can read it. With `repo` access it can
   change your repositories, and commit to them through the API, without Touch ID.
 - `just upgrade` runs what it pulls from GitHub, and that token can push there. Read the
