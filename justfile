@@ -17,6 +17,7 @@ help:
     @echo "herdr keys, after ctrl+b:"
     @echo "    shift+a  review panel   shift+v  diff        shift+c  code review"
     @echo "    shift+f  findings       shift+g  new worktree"
+    @echo "    shift+o  open worktree  shift+k  remove worktree"
 
 # Build, create and configure the box (safe to re-run)
 setup:

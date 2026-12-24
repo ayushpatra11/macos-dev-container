@@ -69,6 +69,9 @@ them changes in place.
 herdr's own right-click "New worktree" still uses `worktrees/<repo>/<branch>`, so use the
 button or the key.
 
+Without right-click, `ctrl+b shift+o` opens an existing worktree and `ctrl+b shift+k`
+removes the current one after asking. `ctrl+b ?` lists every key.
+
 ## Upgrade
 
     just upgrade
