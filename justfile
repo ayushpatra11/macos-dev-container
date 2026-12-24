@@ -22,16 +22,7 @@ help:
 setup:
     #!/usr/bin/env bash
     set -euo pipefail
-    # The public half of the Touch ID key; the private key stays on the Mac
-    just _agent
-    keys=$({{ssh_add}} -L | grep '^sk-' || true)
-    want="{{key}}"
-    [ -z "$want" ] || keys=$(grep -F -- "$want" <<<"$keys" || true)
-    if [ "$(grep -c . <<<"$keys" || true)" != 1 ]; then
-      echo "choose one Touch ID key with: just key=<text from its line> setup"; {{ssh_add}} -L; exit 1
-    fi
-
-    mkdir -p "$HOME/dev/git/repos" "$HOME/dev/git/worktrees"
+    keys=$(just key="{{key}}" _key)
     container system start
     container build --build-arg HOST_UID=$(id -u) -t devbox:latest -f Containerfile .
     container builder stop
@@ -61,7 +52,7 @@ upgrade:
 refresh:
     #!/usr/bin/env bash
     set -euo pipefail
-    just _agent
+    just key="{{key}}" _key >/dev/null
     container system start
     # build first, so a failed build leaves the current box untouched
     container build --build-arg HOST_UID=$(id -u) -t devbox:latest -f Containerfile .
@@ -73,12 +64,36 @@ refresh:
 _reinstall:
     #!/usr/bin/env bash
     set -euo pipefail
-    just _agent
+    just key="{{key}}" _key >/dev/null
     container system start
     container build --pull --no-cache --build-arg HOST_UID=$(id -u) -t devbox:latest -f Containerfile .
     container builder stop
     just _remove
     just mem="{{mem}}" key="{{key}}" setup
+
+# Print the Touch ID public key to use; the private key stays on the Mac
+_key:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mkdir -p "$HOME/dev/git/repos" "$HOME/dev/git/worktrees"
+    # the box can write ~/dev/git, so nothing the Mac runs may live there
+    dir=$(cd {{quote(justfile_directory())}} && pwd -P)
+    while [ -n "$dir" ]; do
+      if [ "$dir" -ef "$HOME/dev/git" ]; then
+        echo "move this repo out of ~/dev/git: the box can write there" >&2; exit 1
+      fi
+      dir=${dir%/*}
+    done
+    just _agent >&2
+    keys=$({{ssh_add}} -L | grep '^sk-' || true)
+    want="{{key}}"
+    [ -z "$want" ] || keys=$(grep -F -- "$want" <<<"$keys" || true)
+    if [ "$(grep -c . <<<"$keys" || true)" != 1 ]; then
+      echo "choose one Touch ID key with: just key=<text from its line> setup" >&2
+      {{ssh_add}} -L >&2
+      exit 1
+    fi
+    printf '%s\n' "$keys"
 
 # Delete the container if there is one; the volume and repos stay
 _remove:

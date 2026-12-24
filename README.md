@@ -14,7 +14,7 @@ Once, by hand:
    The private key stays in the Secure Enclave. With several such keys, pick one:
    `just key=<text> setup`.
 
-Then, from this folder:
+Then, from this folder, which must be outside `~/dev/git` because the box can write there:
 
     just setup
 
@@ -31,7 +31,7 @@ grant the permission and one to remove it. It is safe to re-run.
 `just herdr` starts the box if needed and opens the session.
 
 `just refresh` replaces the container and reruns setup, keeping repos, sessions, logins
-and herdr layout. Running processes stop.
+and herdr layout. Running processes stop. Pass the same `mem=` and `key=` you gave `setup`.
 
 The push guard sets `core.hooksPath`, so `pre-commit install` refuses. Run
 `env -u GIT_CONFIG_COUNT pre-commit install` in the box instead.

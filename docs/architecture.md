@@ -47,8 +47,8 @@ flowchart LR
 | `container/rules.md` | Short rules omp always sees, linked to `~/.omp/agent/RULES.md` |
 | `container/git-hooks/` | Git hooks for every repo: block unverified pushes, then run the repo's own hook |
 
-`container/` is mounted read-only at `/devbox`, so the box cannot change its own setup
-scripts.
+`container/` is mounted read-only at `/devbox`, and `setup` refuses to run from a checkout
+under `~/dev/git`, so the box cannot change its own setup scripts.
 
 ## Storage
 
@@ -100,8 +100,8 @@ so the box can sign but not log in.
 |---|---|
 | `just setup` | Creates `~/dev/git`, builds the image, creates the volume and container if missing, runs `setup.sh` |
 | `just herdr` | Starts the box if needed, then attaches to herdr |
-| `just refresh` | Rebuilds with cache, stops herdr, replaces the container, runs `setup`. No `git pull` |
-| `just upgrade` | `git pull`, rebuilds without cache, stops herdr, replaces the container, runs `setup` |
+| `just refresh` | Checks the key, rebuilds with cache, stops herdr, replaces the container, runs `setup`. No `git pull` |
+| `just upgrade` | `git pull`, checks the key, rebuilds without cache, stops herdr, replaces the container, runs `setup` |
 | `just add-repo <url>`, `just remove-repo <name>` | Clones or trashes a repo inside the box and syncs herdr workspaces |
 | `just sync-repos` | Opens missing workspaces and closes ones whose folders are all gone |
 | `just down` | Stops the container |
