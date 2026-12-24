@@ -101,7 +101,7 @@ so the box can sign but not log in.
 | `just refresh` | Rebuilds with cache, stops herdr, replaces the container, runs `setup`. No `git pull` |
 | `just upgrade` | `git pull`, rebuilds without cache, stops herdr, replaces the container, runs `setup` |
 | `just add-repo <url>`, `just remove-repo <name>` | Clones or trashes a repo inside the box and syncs herdr workspaces |
-| `just sync-repos` | Opens missing workspaces and closes ones whose folder is gone |
+| `just sync-repos` | Opens missing workspaces and closes ones whose folders are all gone |
 | `just down` | Stops the container |
 | `just destroy` | Deletes the container and keeps the data |
 

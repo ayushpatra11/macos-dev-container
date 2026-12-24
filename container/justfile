@@ -16,7 +16,12 @@ add url:
     name=${name%.git}
     case "$name" in ""|.|..) echo "cannot get a repo name from: $url"; exit 1 ;; esac
     repo="{{root}}/repos/$name"
+    # one spelling for the HTTPS and SSH forms of a GitHub URL
+    norm() { sed -E 's#/+$##; s#\.git$##; s#^(ssh://git@github\.com/|git@github\.com:)#https://github.com/#' <<<"$1"; }
     if [ -e "$repo" ]; then
+      have=$(git -C "$repo" remote get-url origin 2>/dev/null || true)
+      [ "$(norm "$have")" = "$(norm "$url")" ] ||
+        { echo "$repo already exists with origin: ${have:-none}"; exit 1; }
       echo "$name is already there"
     elif ! GIT_TERMINAL_PROMPT=0 git clone -- "$url" "$repo"; then
       # a private GitHub repo over HTTPS: use the SSH key instead
@@ -31,23 +36,27 @@ add url:
 sync:
     #!/usr/bin/env bash
     set -euo pipefail
-    shopt -s nullglob
+    shopt -s nullglob dotglob
     if ! herdr workspace list >/dev/null 2>&1; then
       nohup herdr server >/dev/null 2>&1 &
       for _ in {1..50}; do herdr workspace list >/dev/null 2>&1 && break; sleep 0.1; done
     fi
-    # close workspaces whose repo or worktree is gone
-    herdr pane list | jq -r '.result.panes[] | "\(.workspace_id)\t\(.cwd)"' |
-      while IFS=$'\t' read -r ws dir; do
-        dir=${dir% (deleted)}
-        case "$dir" in
-          "{{root}}"/repos/*|"{{root}}"/worktrees/*|"{{root}}"/.trash/*) ;;
-          *) continue ;;
-        esac
-        if [ ! -d "$dir" ] || [[ $dir == "{{root}}"/.trash/* ]]; then
-          herdr workspace close "$ws" >/dev/null 2>&1 || true
-        fi
-      done
+    # close workspaces in which every pane sits in a repo or worktree that is gone
+    panes=$(herdr pane list | jq -r '.result.panes[] | "\(.workspace_id)\t\(.cwd)"')
+    declare -A gone=() live=()
+    while IFS=$'\t' read -r ws dir; do
+      [ -n "$ws" ] || continue
+      dir=${dir% (deleted)}
+      case "$dir" in
+        "{{root}}"/.trash/*) gone[$ws]=1 ;;
+        "{{root}}"/repos/*|"{{root}}"/worktrees/*)
+          if [ -d "$dir" ]; then live[$ws]=1; else gone[$ws]=1; fi ;;
+        *) live[$ws]=1 ;;
+      esac
+    done <<<"$panes"
+    for ws in "${!gone[@]}"; do
+      [ -n "${live[$ws]-}" ] || herdr workspace close "$ws" >/dev/null 2>&1 || true
+    done
     for git in "{{root}}"/repos/*/.git; do
       repo=$(dirname "$git")
       id=$(herdr worktree list --cwd "$repo" | jq -r '.result.source.source_workspace_id // empty')
@@ -56,16 +65,20 @@ sync:
 
 # Create a worktree and its workspace
 wt repo branch:
-    @b="{{branch}}"; herdr worktree create --cwd "{{root}}/repos/{{repo}}" --branch "$b" \
-      --path "{{root}}/worktrees/{{repo}}-wt/${b//\//-}" --no-focus | jq -r '.result.worktree.path'
+    #!/usr/bin/env bash
+    set -euo pipefail
+    repo={{quote(repo)}} branch={{quote(branch)}}
+    herdr worktree create --cwd "{{root}}/repos/$repo" --branch "$branch" \
+      --path "{{root}}/worktrees/$repo-wt/${branch//\//-}" --no-focus | jq -r '.result.worktree.path'
 
 # Remove a worktree; refuses if it has uncommitted changes
 wt-rm repo branch:
     #!/usr/bin/env bash
     set -euo pipefail
-    id=$(herdr worktree open --cwd "{{root}}/repos/{{repo}}" --branch "{{branch}}" --no-focus | jq -r '.result.workspace.workspace_id')
+    repo={{quote(repo)}} branch={{quote(branch)}}
+    id=$(herdr worktree open --cwd "{{root}}/repos/$repo" --branch "$branch" --no-focus | jq -r '.result.workspace.workspace_id')
     herdr worktree remove --workspace "$id" >/dev/null
-    echo "removed {{repo}}/{{branch}} (branch kept)"
+    echo "removed $repo/$branch (branch kept)"
 
 # Close a repo's workspace and move the repo to .trash
 remove repo:
@@ -78,7 +91,8 @@ remove repo:
     [ "$(git -C "$repo" worktree list | wc -l)" -eq 1 ] || { echo "remove its worktrees first"; exit 1; }
     just -f {{justfile()}} root={{quote(root)}} sync
     id=$(herdr worktree list --cwd "$repo" | jq -r '.result.source.source_workspace_id // empty')
-    [ -z "$id" ] || herdr workspace close "$id" >/dev/null
     mkdir -p "{{root}}/.trash"
     mv "$repo" "{{root}}/.trash/$name-$(date +%Y%m%d-%H%M%S)"
     echo "removed $name (moved to .trash)"
+    # last: closing kills this recipe when it runs in one of the repo's panes
+    [ -z "$id" ] || herdr workspace close "$id" >/dev/null

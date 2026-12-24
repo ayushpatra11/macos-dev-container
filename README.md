@@ -42,7 +42,8 @@ the image: `just destroy`, then `just mem=6G setup`.
 
 From the Mac: `just add-repo <url>` (HTTPS or SSH) and `just remove-repo <name>`. Removing
 moves the repo to `~/dev/git/.trash` and refuses while it has worktrees. After deleting or
-copying repos by hand, run `just sync-repos`.
+copying repos by hand, run `just sync-repos`. A workspace closes once none of its panes is in
+an existing folder.
 
 ## Review panel in herdr
 
