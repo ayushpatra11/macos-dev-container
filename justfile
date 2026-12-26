@@ -23,7 +23,7 @@ help:
     @echo "    shift+o  open worktree  shift+k  remove worktree"
 
 # Build, create and configure the box (safe to re-run)
-setup: _assert-host
+setup: _assert-host _rosetta
     #!/usr/bin/env bash
     set -euo pipefail
     keys=$(just key="{{key}}" _key)
@@ -53,7 +53,7 @@ upgrade: _assert-host
     just mem="{{mem}}" key="{{key}}" _reinstall
 
 # Replace the container, keeping repos, sessions, logins and herdr layout
-refresh: _assert-host
+refresh: _assert-host _rosetta
     #!/usr/bin/env bash
     set -euo pipefail
     just key="{{key}}" _key >/dev/null
@@ -65,7 +65,7 @@ refresh: _assert-host
     just mem="{{mem}}" key="{{key}}" setup
 
 # Build first, so a failed build leaves the current box untouched
-_reinstall:
+_reinstall: _rosetta
     #!/usr/bin/env bash
     set -euo pipefail
     just key="{{key}}" _key >/dev/null
@@ -78,6 +78,10 @@ _reinstall:
 # /devbox only exists in the box
 _assert-host:
     @[ ! -d /devbox ] || { echo "run this on your Mac, not in the box" >&2; exit 1; }
+
+# The image builder needs Rosetta, even for arm64 images
+_rosetta:
+    @arch -x86_64 /usr/bin/true 2>/dev/null || { echo "install Rosetta first: softwareupdate --install-rosetta --agree-to-license" >&2; exit 1; }
 
 # Print the Touch ID public key to use; the private key stays on the Mac
 _key:
@@ -97,7 +101,7 @@ _key:
     want="{{key}}"
     [ -z "$want" ] || keys=$(grep -F -- "$want" <<<"$keys" || true)
     if [ "$(grep -c . <<<"$keys" || true)" != 1 ]; then
-      echo "choose one Touch ID key with: just key=<text from its line> setup" >&2
+      echo "choose one Touch ID key with: just key='<text from its line>' setup" >&2
       {{ssh_add}} -L >&2
       exit 1
     fi
