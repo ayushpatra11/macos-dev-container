@@ -77,15 +77,14 @@ ensure_panel() { # workspace [tab pane]
 findings_file() { echo "$(git rev-parse --absolute-git-dir)/devbox-findings.json"; }
 # The lines around a finding as syntax-highlighted code; delta only reads diffs, so
 # make one in which the flagged line is the single added line
-snippet() { # file, line, width
+snippet() { # file name, line, width; the file on stdin
   local from=$(($2 > 6 ? $2 - 6 : 1))
   if ! command -v delta >/dev/null; then
-    sed -n "$from,$(($2 + 6))p" -- "$1"
+    sed -n "$from,$(($2 + 6))p"
     return
   fi
   # padded so that the background is a block; 7 columns go to the line numbers
-  # the name comes from the model: -- keeps one such as -fx from being read as an option
-  sed -n "$from,$(($2 + 6))p" -- "$1" | expand -t 4 |
+  sed -n "$from,$(($2 + 6))p" | expand -t 4 |
     awk -v file="$1" -v from="$from" -v n="$2" -v width="$(($3 - 7))" '
       { flag = from + NR - 1 == n; added += flag; rows[NR] = sprintf("%s%-*s", flag ? "+" : " ", width, $0) }
       END {
@@ -98,6 +97,13 @@ snippet() { # file, line, width
       --line-numbers --line-numbers-left-format='' --line-numbers-right-format='{np:>4} │ ' \
       --line-numbers-plus-style='bold red' --whitespace-error-style='syntax "#5c2733"' \
       --zero-style='syntax "#11111b"' --plus-style='syntax "#5c2733"'
+}
+# The revision a review's line numbers belong to; empty for the working tree
+review_rev() { jq -r '.rev // empty' "$(findings_file)"; }
+# Whether a finding's line numbers hold in the working tree
+in_checkout() { # revision, file
+  [ -z "$1" ] ||
+    { [ -f "$2" ] && [ "$(git rev-parse -q --verify "$1:$2")" = "$(git hash-object -- "$2")" ]; }
 }
 comments_file() { echo "$(git rev-parse --absolute-git-dir)/devbox-comments"; }
 pr_file() { echo "$(git rev-parse --absolute-git-dir)/devbox-pr.json"; }
@@ -157,7 +163,9 @@ review_pid() { echo "$(git rev-parse --absolute-git-dir)/devbox-review.pid"; }
 review_log() { echo "$(git rev-parse --absolute-git-dir)/devbox-review.log"; }
 review_running() {
   local pid
-  read -r pid _ 2>/dev/null <"$(review_pid)" && kill -0 "$pid" 2>/dev/null
+  # a restart or a killed review leaves the file, and the pid may be reused
+  read -r pid _ 2>/dev/null <"$(review_pid)" &&
+    [[ $(ps -p "$pid" -o args= 2>/dev/null) == *'ui.sh review'* ]]
 }
 # How a review target reads on screen
 target_name() { # kind, [base branch | commit | PR number]
@@ -664,11 +672,16 @@ $files" || return 0
     pause "Sent to the agent. Approve the Touch ID prompts on your Mac when it asks."
   }
   work_on_findings() {
-    local found
+    local found rev of
     clear
     found=$(open_findings '.[] | select(.picked) | "- \(.file):\(.line) \(.title). \(.detail)"')
     [ -n "$found" ] || { pause "Tick at least one finding first: click it, or press Tab."; return; }
+    of=$(jq -r '.target // empty' "$json")
+    rev=$(review_rev)
+    [ -z "$rev" ] || rev="
+The line numbers are those of revision ${rev:0:9}, which may not be what is checked out. If it is not, ask me before changing anything."
     tell "Fix these review findings and no others. Do not commit or push; stop when done so I can review again.
+${of:+They are from a review of $of.}$rev
 $found" || return 0
     edit_findings '.findings |= map(if .picked and .status == null then .status = "sent" | .picked = false else . end)'
     pause "Sent to the agent."
@@ -766,6 +779,7 @@ $1"
           --bind "click-header:transform:bash $me click diff $target {1} {2}" \
           --bind "left-click:transform:bash $me pick $target {1} {2}" \
           --bind "enter:transform:bash $me enter $target {1} {2}" \
+          --bind 'double-click:ignore' \
           --bind 'esc:hide-input+clear-query' < <(review_rows "$(tput cols)"))
         ;;
       pr)
@@ -812,9 +826,18 @@ $1"
       worktree) open_pane worktree "$PWD" ;;
       open)
         [ "${i:--1}" -ge 0 ] || continue
-        # -- keeps a file name such as +!cmd from running as a less command
-        less -N "+$(jq -r --argjson i "$i" '.findings[$i].line' "$json")g" \
-          -- "$(jq -r --argjson i "$i" '.findings[$i].file' "$json")"
+        at=$(jq -r --argjson i "$i" '.findings[$i].line' "$json")
+        file=$(jq -r --argjson i "$i" '.findings[$i].file' "$json")
+        rev=$(review_rev)
+        if in_checkout "$rev" "$file"; then
+          # -- keeps a file name such as +!cmd from running as a less command
+          less -N "+${at}g" -- "$file"
+        elif git cat-file -e "$rev:$file" 2>/dev/null; then
+          git show "$rev:$file" | less -N "+${at}g"
+        else
+          clear
+          pause "$file at the reviewed revision is not in this checkout."
+        fi
         ;;
       clear_all)
         clear
@@ -850,13 +873,26 @@ choose)
 
 review) # kind, [base branch | commit | PR number | instructions]
   enter_repo
+  # shellcheck disable=SC2064  # the path is fixed now
+  trap "rm -f $(printf %q "$(review_pid)")" EXIT
   kind=${2:-all}
   arg=${3:-}
+  # the revision the line numbers belong to; empty when it is the working tree
+  rev=
   case $kind in
     uncommitted) diff=$(uncommitted | while IFS= read -r f; do file_diff HEAD "$f"; done) ;;
-    base) diff=$(git diff --no-color --no-ext-diff "$arg...HEAD" --) ;;
-    commit) diff=$(git show --no-color --no-ext-diff --no-show-signature "$arg" --) ;;
-    pr) diff=$(gh pr diff "$arg" --color never) ;;
+    base)
+      rev=$(git rev-parse HEAD)
+      diff=$(git diff --no-color --no-ext-diff "$arg...$rev" --)
+      ;;
+    commit)
+      rev=$(git rev-parse --verify "$arg^{commit}") || exit 1
+      diff=$(git show --no-color --no-ext-diff --no-show-signature "$rev" --)
+      ;;
+    pr)
+      rev=$(gh pr view "$arg" --json headRefOid -q .headRefOid) || exit 1
+      diff=$(gh pr diff "$arg" --color never)
+      ;;
     *)
       from=$(base)
       diff=$(changed "$from" | while IFS= read -r f; do file_diff "$from" "$f"; done)
@@ -877,8 +913,8 @@ The user asks you to focus on this: $arg" ;;
   out=$(mktemp)
   if printf '%s\n' "$diff" | ask_omp schema.json "$prompt" >"$out" &&
     # a title or file name is one row of the list: a line break would forge another
-    jq -e --arg target "$(target_name "$kind" "$arg")" \
-      "$CLEAN"' | select(.findings | type == "array") | (.findings[] | .title, .file) |= gsub("[\\n\\t]+"; " ") | .target = $target' \
+    jq -e --arg target "$(target_name "$kind" "$arg")" --arg rev "$rev" \
+      "$CLEAN"' | select(.findings | type == "array") | (.findings[] | .title, .file) |= gsub("[\\n\\t]+"; " ") | .target = $target | .rev = $rev' \
       "$out" >"$out.clean" 2>/dev/null; then
     mv "$out.clean" "$(findings_file)"
     rm -f "$out" "$(review_log)"
@@ -926,9 +962,18 @@ show)
         }
         print out "\033[0m"
       }'
-  [ -f "$file" ] || exit 0
-  code=$(snippet "$file" "$line" "$width")
-  [ -z "$code" ] || printf '\n\e[1;35m▍Code\e[0m\n%s\n' "$code"
+  rev=$(review_rev)
+  code='' as_of=''
+  if in_checkout "$rev" "$file"; then
+    # shellcheck disable=SC2094  # the name is only printed
+    [ ! -f "$file" ] || code=$(snippet "$file" "$line" "$width" <"$file")
+  elif git cat-file -e "$rev:$file" 2>/dev/null; then
+    as_of=" as of ${rev:0:9}, which differs from your files"
+    code=$(git show "$rev:$file" | snippet "$file" "$line" "$width")
+  else
+    printf '\n\e[2mCode not shown: the reviewed revision is not in this checkout\e[0m\n'
+  fi
+  [ -z "$code" ] || printf '\n\e[1;35m▍Code%s\e[0m\n%s\n' "$as_of" "$code"
   ;;
 
 worktree)
