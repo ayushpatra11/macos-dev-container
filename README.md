@@ -106,6 +106,8 @@ Under PR:
 
 With findings:
 
+- With none left, or before the first review, **Run review** starts one.
+- A finding sent to the agent leaves the list; run the review again to check the fix.
 - Click a finding, or press Tab, to tick it. **Work on findings** sends only the ticked ones
   to the agent.
 - **Approve** records your verdict. It commits nothing; commit yourself or ask the agent.

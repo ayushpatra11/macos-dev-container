@@ -128,7 +128,7 @@ draws the tabs and actions in their headers.
    result must match `schema.json`.
 4. Findings end in a verdict. **Approve** records it and commits nothing. **Reject** sends
    your comments and the open findings back to the tab's agent, or the workspace's only one.
-   **Work on findings** sends only the ticked ones.
+   **Work on findings** sends only the ticked ones, which then leave the list.
 5. **PR** has a second read-only `omp -p` write the title and description of the branch's
    commits. **Approve** pushes the branch and runs `gh pr create --draft` with that text,
    unless the branch or its HEAD changed since. **Reject** has the text rewritten.

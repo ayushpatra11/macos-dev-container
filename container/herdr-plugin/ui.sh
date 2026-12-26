@@ -117,14 +117,20 @@ tick() { # finding index; -1 is the "No open findings" row
   # shellcheck disable=SC2016  # jq expands it
   [ "$1" -lt 0 ] || edit_findings --argjson i "$1" '.findings[$i].picked |= not'
 }
+# Findings still to deal with: neither dismissed nor sent to the agent
+open_findings() { # [jq filter on them]
+  jq -r "[(.findings // [])[] | select(.status == null)] | ${1:-length}" "$(findings_file)" 2>/dev/null
+}
 findings_list() {
-  local rows
-  rows=$(jq -r '{high: 31, medium: 33, low: 36} as $color |
-    .findings | to_entries[] | select(.value.status != "dismissed") |
-    "\(.key) \(if .value.picked then "\u001b[1;32m[✓]\u001b[0m" else "[ ]" end) " +
-    "\u001b[1;\($color[.value.severity])m\(.value.severity)\u001b[0m  \(.value.file):\(.value.line)  \(.value.title)" +
-    if .value.status == "sent" then "  (sent to the agent)" else "" end' "$(findings_file)")
-  echo "${rows:--1 No open findings.}"
+  local rows='' none='No review yet.'
+  if [ -f "$(findings_file)" ]; then
+    none='No open findings.'
+    rows=$(jq -r '{high: 31, medium: 33, low: 36} as $color |
+      .findings | to_entries[] | select(.value.status == null) |
+      "\(.key) \(if .value.picked then "\u001b[1;32m[✓]\u001b[0m" else "[ ]" end) " +
+      "\u001b[1;\($color[.value.severity])m\(.value.severity)\u001b[0m  \(.value.file):\(.value.line)  \(.value.title)"' "$(findings_file)")
+  fi
+  echo "${rows:--1 $none}"
 }
 # The default branch's name; empty when the repository has none
 trunk() {
@@ -152,8 +158,11 @@ actions() { # view
       [ ! -s "$(comments_file)" ] || echo 'Clear'
       ;;
     findings)
-      ! jq -e 'any(.findings[]; .status != "dismissed")' "$(findings_file)" >/dev/null 2>&1 ||
+      if (($(open_findings))); then
         echo 'Work_on_findings Approve Reject Open Dismiss'
+      else
+        echo 'Run_review'
+      fi
       ;;
     pr) echo 'Approve Reject' ;;
   esac
@@ -191,6 +200,7 @@ bar() { # width, view, [tabs]
       Comment) text=$'\e[34m✎' ;;
       Clear) text=$'\e[90m⌫' ;;
       Work_on_findings) text=$'\e[35m▶' ;;
+      Run_review) text=$'\e[34m↻' ;;
       Open) text=$'\e[36m↗' ;;
       Dismiss) text=$'\e[33m⊘' ;;
       *) text='' last=$y ;;
@@ -236,8 +246,10 @@ header() { # width view
       fi
       ;;
     findings)
-      n=$(jq '[.findings[] | select(.status != "dismissed")] | length' "$(findings_file)" 2>/dev/null)
-      picked=$(jq '[.findings[] | select(.picked and .status != "dismissed")] | length' "$(findings_file)" 2>/dev/null)
+      n=$(open_findings)
+      picked=$(open_findings 'map(select(.picked)) | length')
+      old=$(jq '[.findings[] | select(.status == "sent")] | length' "$(findings_file)" 2>/dev/null)
+      ((!old)) || echo "Sent to the agent, so no longer listed: $old"
       if ((n)); then
         echo 'Select findings to work on: click or Tab'
         if ((picked)); then
@@ -513,8 +525,8 @@ panel)
       printf 'Written before the last commit or on another branch:\n%s\n' "$old"
       confirm 'Send these too?' || { old='' declined=1; }
     fi
-    [ "$mode" != findings ] || found=$(jq -r '.findings[] | select(.status != "dismissed") |
-      "- \(.file):\(.line) \(.title). \(.detail)"' "$json")
+    [ "$mode" != findings ] ||
+      found=$(open_findings '.[] | "- \(.file):\(.line) \(.title). \(.detail)"')
     notes=$(ask_notes 'What should change?')
     [ -n "$notes$fresh$old$found" ] || return 0
     tell "I reviewed your changes and reject them. Do not commit or push. Fix the following, then stop so I can review again.
@@ -554,12 +566,11 @@ $files" || return 0
   work_on_findings() {
     local found
     clear
-    found=$(jq -r '.findings[] | select(.picked and .status != "dismissed") |
-      "- \(.file):\(.line) \(.title). \(.detail)"' "$json")
+    found=$(open_findings '.[] | select(.picked) | "- \(.file):\(.line) \(.title). \(.detail)"')
     [ -n "$found" ] || { pause "Tick at least one finding first: click it, or press Tab."; return; }
     tell "Fix these review findings and no others. Do not commit or push; stop when done so I can review again.
 $found" || return 0
-    edit_findings '.findings |= map(if .picked and .status != "dismissed" then .status = "sent" | .picked = false else . end)'
+    edit_findings '.findings |= map(if .picked and .status == null then .status = "sent" | .picked = false else . end)'
     pause "Sent to the agent."
   }
   # have omp write the pull request text for HEAD; with comments, rewrite the last draft
@@ -673,11 +684,6 @@ $1"
         continue
         ;;
       findings)
-        if [ ! -f "$json" ]; then
-          pause "No review yet. Press Review first."
-          mode='diff'
-          continue
-        fi
         tick="execute-silent(bash $me tick {1})+reload(bash $me findings-list)+transform-header(bash $me header findings)"
         result=$(screen findings --with-nth 2.. \
           --preview "bash $me show {1}" --preview-window 'down,60%,wrap' \
@@ -697,6 +703,7 @@ $1"
         [ ! -f "$comments" ] || ! confirm 'Delete all your pending comments?' || rm -f "$comments"
         ;;
       work_on_findings) work_on_findings ;;
+      run_review) mode=review ;;
       switch)
         mode=$(cat "$(mode_file "$tab")" 2>/dev/null || echo "$mode")
         rm -f "$(mode_file "$tab")"
