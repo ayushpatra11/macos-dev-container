@@ -1,0 +1,40 @@
+onboarding = false
+
+[worktrees]
+directory = "/work/git/worktrees"
+
+[keys]
+# replaced below: the built-in action can't use <repo>-wt/
+new_worktree = ""
+open_worktree = "prefix+shift+o"
+remove_worktree = "prefix+shift+k"
+
+[[keys.command]]
+key = "prefix+shift+g"
+type = "plugin_action"
+command = "devbox.worktree"
+description = "new worktree in <repo>-wt/"
+
+[[keys.command]]
+key = "prefix+shift+a"
+type = "plugin_action"
+command = "devbox.panel"
+description = "show review panel"
+
+[[keys.command]]
+key = "prefix+shift+v"
+type = "plugin_action"
+command = "devbox.diff"
+description = "diff"
+
+[[keys.command]]
+key = "prefix+shift+c"
+type = "plugin_action"
+command = "devbox.review"
+description = "code review"
+
+[[keys.command]]
+key = "prefix+shift+f"
+type = "plugin_action"
+command = "devbox.findings"
+description = "review findings"

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Global git hook: refuses to push unverified commits, then runs the repository's own hook.
+set -euo pipefail
+hook=${0##*/}
+# the hooks directory git would use without the image's override
+dir=$(env -u GIT_CONFIG_COUNT git config --type=path core.hooksPath || true)
+if [ -z "$dir" ] || [ "$dir" -ef "${0%/*}" ]; then
+  # git init fires reference-transaction before there is a repository
+  if ! dir=$(git rev-parse --git-common-dir 2>/dev/null); then
+    [ "$hook" != pre-push ] && exit 0
+    exit 1
+  fi
+  dir+=/hooks
+fi
+own=$dir/$hook
+
+if [ "$hook" != pre-push ]; then
+  [ -x "$own" ] && exec "$own" "$@"
+  exit 0
+fi
+
+refs=$(cat)
+# <local ref> <local sha> <remote ref> <remote sha>; the local ref may hold spaces
+while read -ra f; do
+  [ ${#f[@]} -ge 4 ] || continue
+  sha=${f[${#f[@]} - 3]}
+  [[ $sha =~ [^0] ]] || continue
+  new=$(git log --no-show-signature --format='%G? %h %s' "$sha" --not --remotes)
+  bad=$(grep -v '^G ' <<<"$new" || true)
+  if [ -n "$bad" ]; then
+    printf 'push refused, commits without a verified signature:\n%s\n' "$bad" >&2
+    exit 1
+  fi
+done <<<"$refs"
+[ -x "$own" ] && exec "$own" "$@" < <([ -z "$refs" ] || printf '%s\n' "$refs")
+exit 0

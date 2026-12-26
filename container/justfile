@@ -1,0 +1,184 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+root := "/work/git"
+
+# List these commands (also what plain `just` does)
+help:
+    @just -f {{justfile()}} --list --unsorted
+
+# Clone a repo (HTTPS or SSH URL) and open its workspace
+add url:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    url={{quote(url)}}
+    name=${url%/}
+    name=${name##*/}
+    name=${name##*:}
+    name=${name%.git}
+    case "$name" in ""|.|..) echo "cannot get a repo name from: $url"; exit 1 ;; esac
+    repo="{{root}}/repos/$name"
+    # one spelling for the HTTPS and SSH forms of a GitHub URL
+    norm() { sed -E 's#/+$##; s#\.git$##; s#^(ssh://git@github\.com/|git@github\.com:)#https://github.com/#' <<<"$1"; }
+    if [ -e "$repo" ]; then
+      have=$(git -C "$repo" remote get-url origin 2>/dev/null || true)
+      [ "$(norm "$have")" = "$(norm "$url")" ] ||
+        { echo "$repo already exists with origin: ${have:-none}"; exit 1; }
+      echo "$name is already there"
+    elif ! GIT_TERMINAL_PROMPT=0 git clone -- "$url" "$repo"; then
+      # a private GitHub repo over HTTPS: use the SSH key instead
+      case "$url" in
+        https://github.com/*) echo "retrying over SSH"; git clone -- "git@github.com:${url#https://github.com/}" "$repo" ;;
+        *) exit 1 ;;
+      esac
+    fi
+    just -f {{justfile()}} root={{quote(root)}} sync
+
+# Match herdr workspaces to the repos on disk
+sync:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shopt -s nullglob dotglob
+    if ! herdr workspace list >/dev/null 2>&1; then
+      nohup herdr server >/dev/null 2>&1 &
+      for _ in {1..50}; do herdr workspace list >/dev/null 2>&1 && break; sleep 0.1; done
+    fi
+    # close workspaces in which every pane sits in a repo or worktree that is gone
+    panes=$(herdr pane list | jq -r '.result.panes[] | "\(.workspace_id)\t\(.cwd)"')
+    declare -A gone=() live=()
+    while IFS=$'\t' read -r ws dir; do
+      [ -n "$ws" ] || continue
+      dir=${dir% (deleted)}
+      case "$dir" in
+        "{{root}}"/.trash/*) gone[$ws]=1 ;;
+        "{{root}}"/repos/*|"{{root}}"/worktrees/*)
+          if [ -d "$dir" ]; then live[$ws]=1; else gone[$ws]=1; fi ;;
+        *) live[$ws]=1 ;;
+      esac
+    done <<<"$panes"
+    for ws in "${!gone[@]}"; do
+      [ -n "${live[$ws]-}" ] || herdr workspace close "$ws" >/dev/null 2>&1 || true
+    done
+    for git in "{{root}}"/repos/*/.git; do
+      repo=$(dirname "$git")
+      id=$(herdr worktree list --cwd "$repo" | jq -r '.result.source.source_workspace_id // empty')
+      [ -n "$id" ] || herdr workspace create --cwd "$repo" --label "$(basename "$repo")" --no-focus >/dev/null
+    done
+
+# Open the review panel in this tab
+panel:
+    @git -C {{quote(invocation_directory())}} rev-parse --git-dir >/dev/null
+    @herdr plugin action invoke devbox.panel >/dev/null
+
+# Create a worktree and its workspace
+wt repo branch:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    repo={{quote(repo)}} branch={{quote(branch)}}
+    herdr worktree create --cwd "{{root}}/repos/$repo" --branch "$branch" \
+      --path "{{root}}/worktrees/$repo-wt/${branch//\//-}" --no-focus | jq -r '.result.worktree.path'
+
+# List the worktrees of every repo
+wt-ls:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    all=$(just -f {{justfile()}} root={{quote(root)}} _worktrees)
+    [ -n "$all" ] || { echo "no worktrees"; exit 0; }
+    while IFS=$'\t' read -r name dir branch; do
+      printf '%-20s %-30s %s\n' "$name" "$branch" "$dir"
+    done <<<"$all"
+
+# repo, path and branch of each worktree, tab-separated; every repo unless one is named
+_worktrees name="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shopt -s nullglob dotglob
+    name={{quote(name)}}
+    for git in "{{root}}"/repos/${name:-*}/.git; do
+      repo=$(dirname "$git")
+      # the first record is the repo itself
+      git -C "$repo" worktree list --porcelain | awk -v repo="${repo##*/}" '
+        /^worktree / { n++; dir = substr($0, 10); branch = "(detached)" }
+        /^branch / { branch = substr($0, 19) }
+        /^$/ && n > 1 { print repo "\t" dir "\t" branch }'
+    done
+
+# Remove a repo's merged worktrees; branches are kept
+wt-clean repo:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name={{quote(repo)}}
+    case "$name" in ""|.|..|*/*) echo "not a repo name: $name"; exit 1 ;; esac
+    repo="{{root}}/repos/$name"
+    [ -d "$repo/.git" ] || { echo "no such repo: $name"; exit 1; }
+    here=$(git -C {{quote(invocation_directory())}} rev-parse --show-toplevel 2>/dev/null || true)
+    url=$(git -C "$repo" remote get-url origin 2>/dev/null || true)
+    [ -z "$url" ] || GIT_TERMINAL_PROMPT=0 git -C "$repo" fetch --quiet --prune origin ||
+      echo "fetch failed, using what is already here"
+    base=$(git -C "$repo" symbolic-ref --quiet --short refs/remotes/origin/HEAD ||
+      git -C "$repo" symbolic-ref --quiet --short HEAD || echo HEAD)
+    all=$(just -f {{justfile()}} root={{quote(root)}} _worktrees "$name")
+    git -C "$repo" worktree prune
+    removed=0
+
+    merged() {
+      local head heads
+      # a new branch is also an ancestor of the base, so require a commit made on it
+      if git -C "$repo" merge-base --is-ancestor "$tip" "$base" &&
+        git -C "$repo" reflog show --format=%gs "refs/heads/$branch" | grep '^commit' >/dev/null; then
+        return 0
+      fi
+      # squash and rebase merges only show in the pull request
+      [[ $url == *github.com* ]] || return 1
+      heads=$(cd "$repo" && gh pr list --state merged --head "$branch" --base "${base#origin/}" \
+        --json headRefOid --jq '.[].headRefOid') ||
+        { echo "$name/$branch: could not ask GitHub"; return 1; }
+      for head in $heads; do
+        [ "$tip" = "$head" ] && return 0
+        git -C "$repo" merge-base --is-ancestor "$tip" "$head" 2>/dev/null && return 0
+      done
+      return 1
+    }
+
+    # fd 3, so that gh cannot eat the list
+    while IFS=$'\t' read -r _ dir branch <&3; do
+      [ -d "$dir" ] && [ "$branch" != "${base#origin/}" ] || continue
+      tip=$(git -C "$repo" rev-parse --quiet --verify "refs/heads/$branch") || continue
+      merged || continue
+      if [ "$dir" = "$here" ]; then
+        echo "kept $name/$branch: you are in it"
+      elif [ -n "$(git -C "$dir" status --porcelain)" ]; then
+        echo "kept $name/$branch: uncommitted changes"
+      elif id=$(herdr worktree open --cwd "$repo" --branch "$branch" --no-focus | jq -r '.result.workspace.workspace_id') &&
+        herdr worktree remove --workspace "$id" >/dev/null; then
+        echo "removed $name/$branch"
+        removed=$((removed + 1))
+      else
+        echo "kept $name/$branch: could not remove it"
+      fi
+    done 3<<<"$all"
+    echo "$removed merged worktree(s) removed"
+
+# Remove a worktree; refuses if it has uncommitted changes
+wt-rm repo branch:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    repo={{quote(repo)}} branch={{quote(branch)}}
+    id=$(herdr worktree open --cwd "{{root}}/repos/$repo" --branch "$branch" --no-focus | jq -r '.result.workspace.workspace_id')
+    herdr worktree remove --workspace "$id" >/dev/null
+    echo "removed $repo/$branch (branch kept)"
+
+# Close a repo's workspace and move the repo to .trash
+remove repo:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name={{quote(repo)}}
+    case "$name" in ""|.|..|*/*) echo "not a repo name: $name"; exit 1 ;; esac
+    repo="{{root}}/repos/$name"
+    [ -d "$repo/.git" ] || { echo "no such repo: $name"; exit 1; }
+    [ "$(git -C "$repo" worktree list | wc -l)" -eq 1 ] || { echo "remove its worktrees first"; exit 1; }
+    just -f {{justfile()}} root={{quote(root)}} sync
+    id=$(herdr worktree list --cwd "$repo" | jq -r '.result.source.source_workspace_id // empty')
+    mkdir -p "{{root}}/.trash"
+    mv "$repo" "{{root}}/.trash/$name-$(date +%Y%m%d-%H%M%S)"
+    echo "removed $name (moved to .trash)"
+    # last: closing kills this recipe when it runs in one of the repo's panes
+    [ -z "$id" ] || herdr workspace close "$id" >/dev/null
