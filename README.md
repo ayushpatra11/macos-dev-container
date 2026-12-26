@@ -101,7 +101,7 @@ To review by hand, under Diff:
 Under PR:
 
 - **Approve** pushes the branch and opens a draft pull request with exactly the text shown.
-  Uncommitted files are left out.
+  Uncommitted files are left out; if there are any, it lists them and asks you to confirm.
 - **Reject** takes your comments and has the text rewritten.
 
 With findings:

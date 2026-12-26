@@ -675,7 +675,7 @@ $found" || return 0
   }
   # have omp write the pull request text for HEAD; with comments, rewrite the last draft
   draft() { # [comments]
-    local file from at out template prompt
+    local file from at out template prompt n
     file=$(pr_file)
     from=$(base)
     at=$(stamp)
@@ -683,7 +683,11 @@ $found" || return 0
     bar "$(tput cols)" pr tabs
     echo
     [ -n "$(git branch --show-current)" ] || { pause "Check out a branch first: HEAD is detached."; return 1; }
-    [ "${at%% *}" != "$from" ] || { pause "No commits to open a pull request for."; return 1; }
+    if [ "${at%% *}" = "$from" ]; then
+      n=$(uncommitted | wc -l)
+      pause "No commits to open a pull request for.$( ((!n)) || echo " Uncommitted files: $n. Commit them first.")"
+      return 1
+    fi
     [ "$(git branch --show-current)" != "$(trunk)" ] || { pause "You are on the default branch."; return 1; }
     prompt="Write the title and description of a pull request for the commits and diff in this message, by the rules below. Only write them: do not push or open anything.
 
@@ -716,7 +720,7 @@ $1"
   }
   # push and open the draft pull request with exactly the text on screen
   open_pr() {
-    local branch url into at
+    local branch url into at files question
     branch=$(git branch --show-current)
     into=$(trunk)
     at=$(jq -r .at "$viewed")
@@ -724,7 +728,12 @@ $1"
     [ "$(stamp)" = "$at" ] || { pause "The branch moved since this draft. It will be written again."; return; }
     url=$(gh pr view "$branch" --json url,state -q 'select(.state == "OPEN").url' 2>/dev/null)
     [ -z "$url" ] || { pause "This branch already has a pull request: $url"; return; }
-    confirm "Push $branch and open this draft pull request?" || return 0
+    question="Push $branch and open this draft pull request?"
+    files=$(uncommitted)
+    [ -z "$files" ] || question="You have uncommitted changes, which will not be part of the pull request:
+$files
+Push $branch and open the draft pull request without them?"
+    confirm "$question" || return 0
     # the agent may have committed while the question was open
     [ "$(stamp)" = "$at" ] || { pause "The branch moved since this draft. It will be written again."; return; }
     echo "Approve the Touch ID prompt on your Mac to push $branch."
