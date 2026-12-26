@@ -157,12 +157,71 @@ review_pid() { echo "$(git rev-parse --absolute-git-dir)/devbox-review.pid"; }
 review_log() { echo "$(git rev-parse --absolute-git-dir)/devbox-review.log"; }
 review_running() {
   local pid
-  pid=$(cat "$(review_pid)" 2>/dev/null) && kill -0 "$pid" 2>/dev/null
+  read -r pid _ 2>/dev/null <"$(review_pid)" && kill -0 "$pid" 2>/dev/null
 }
-start_review() {
+# How a review target reads on screen
+target_name() { # kind, [base branch | commit | PR number]
+  case $1 in
+    uncommitted) echo 'uncommitted changes' ;;
+    base) echo "this branch against $2" ;;
+    commit) echo "commit $2" ;;
+    pr) echo "pull request #$2" ;;
+    custom) echo "everything since $(trunk), with your instructions" ;;
+    *) echo "everything since $(trunk)" ;;
+  esac
+}
+start_review() { # kind, [argument]
   review_running && return
-  nohup bash "$SELF" review >"$(review_log)" 2>&1 </dev/null &
-  echo $! >"$(review_pid)"
+  nohup bash "$SELF" review "$@" >"$(review_log)" 2>&1 </dev/null &
+  echo "$! $(target_name "$@")" >"$(review_pid)"
+}
+# One line picked from stdin by a click or Enter; nothing on Esc
+menu() { # header, fzf options
+  local header=$1
+  shift
+  fzf --layout=reverse --no-info --header "$header" --bind 'left-click:accept' "$@"
+}
+# Ask what to review, as omp's /review does, then start it
+choose_review() {
+  local kind arg='' main
+  review_running && return
+  main=$(trunk)
+  kind=$(printf '%s\t%s\n' \
+    all "Everything since $main, committed or not" \
+    uncommitted 'Uncommitted changes' \
+    base 'This branch against a base branch (PR style)' \
+    commit 'A specific commit' \
+    pr 'An open pull request' \
+    custom 'Everything, with your own instructions' |
+    menu 'What should be reviewed? Click one, or press Esc to go back' \
+      --no-input --delimiter '\t' --with-nth 2 | cut -f1)
+  case $kind in
+    '') return ;;
+    base)
+      arg=$(git for-each-ref --format='%(refname:short)' refs/remotes/origin refs/heads |
+        grep -vx -e origin -e origin/HEAD -e "$(git branch --show-current)" |
+        menu 'Which base branch? Type to filter, Esc to go back')
+      ;;
+    commit)
+      arg=$(git log -n 100 --no-show-signature --format='%h %s' |
+        menu 'Which commit? Type to filter, Esc to go back' | cut -d' ' -f1)
+      ;;
+    pr)
+      echo 'Loading pull requests...'
+      arg=$(gh pr list --limit 50 --json number,title -q '.[] | "\(.number) \(.title)"') ||
+        { pause 'Could not list pull requests; see the error above.'; return; }
+      [ -n "$arg" ] || { pause 'There are no open pull requests.'; return; }
+      arg=$(menu 'Which pull request? Type to filter, Esc to go back' <<<"$arg" | cut -d' ' -f1)
+      ;;
+    custom)
+      clear
+      read -rp 'What should the review focus on? (Enter alone goes back) ' arg
+      ;;
+  esac
+  case $kind in
+    base | commit | pr | custom) [ -n "$arg" ] || return 0 ;;
+  esac
+  start_review "$kind" "$arg"
 }
 # Changes when a review starts or ends, and when findings are written
 review_state() {
@@ -261,7 +320,8 @@ header() { # width view
   local n old picked
   bar "$1" "$2"
   if review_running; then
-    printf '\e[31mReview running: results will appear under Findings\e[0m\n'
+    printf '\e[31mReviewing %s\e[0m\n' "$(cut -d' ' -f2- "$(review_pid)")"
+    printf '\e[31mThe results will appear under Findings\e[0m\n'
   elif [ -s "$(review_log)" ]; then
     printf '\e[31mThe last review failed:\e[0m\n'
     grep . "$(review_log)" | tail -n 3 | fold -s -w "$1"
@@ -282,6 +342,7 @@ header() { # width view
       n=$(open_findings)
       picked=$(open_findings 'map(select(.picked)) | length')
       old=$(jq '[.findings[] | select(.status == "sent")] | length' "$(findings_file)" 2>/dev/null)
+      jq -r '.target // empty | "Review of \(.)"' "$(findings_file)" 2>/dev/null
       ((!old)) || echo "Sent to the agent, so no longer listed: $old"
       if ((n)); then
         echo 'Select findings to work on: click or Tab'
@@ -512,10 +573,10 @@ click) # view, [target file, file, key]
   label=$(button_at $((FZF_COLUMNS - 2)) "$FZF_CLICK_HEADER_LINE" "$FZF_CLICK_HEADER_COLUMN" "$2")
   case $label in
     '') ;;
-    # in the background: the view on screen stays
+    # the review runs in the background: after the menu, the view on screen is back
     Run_Review)
-      start_review
-      echo "transform-header(bash $(printf %q "$SELF") header $2)"
+      me=$(printf %q "$SELF")
+      review_running || echo "execute(bash $me choose)+transform-header(bash $me header $2)"
       ;;
     # commenting happens on the page itself
     Comment) pick "$3" "${4:-}" "${5:-}" ;;
@@ -720,7 +781,7 @@ $1"
           --preview "bash $me pr-preview $(printf %q "$viewed") {1} {2}" --preview-window 'down,60%,wrap' <<<"$list")
         ;;
       review) # the keyboard shortcut
-        start_review
+        choose_review
         mode=$last
         continue
         ;;
@@ -782,18 +843,42 @@ $1"
   done
   ;;
 
-review)
+choose)
   enter_repo
-  from=$(base)
-  diff=$(changed "$from" | while IFS= read -r f; do file_diff "$from" "$f"; done)
-  [ -n "$diff" ] || { echo "No changes to review." >&2; exit 1; }
-  out=$(mktemp)
-  if printf '%s\n' "$diff" | ask_omp schema.json \
-      "Review the diff in this message by the rules below. Give each file path relative to the repository root and the line number in the new version. Write each detail as short paragraphs separated by blank lines: the problem, then one starting 'Failure:' and one starting 'Fix:'. Put code in backticks, and code of more than one line in a fenced block.
+  choose_review
+  ;;
 
-$(cat "$(dirname "$SELF")/../skills/code-review/SKILL.md")" >"$out" &&
+review) # kind, [base branch | commit | PR number | instructions]
+  enter_repo
+  kind=${2:-all}
+  arg=${3:-}
+  case $kind in
+    uncommitted) diff=$(uncommitted | while IFS= read -r f; do file_diff HEAD "$f"; done) ;;
+    base) diff=$(git diff --no-color --no-ext-diff "$arg...HEAD" --) ;;
+    commit) diff=$(git show --no-color --no-ext-diff --no-show-signature "$arg" --) ;;
+    pr) diff=$(gh pr diff "$arg" --color never) ;;
+    *)
+      from=$(base)
+      diff=$(changed "$from" | while IFS= read -r f; do file_diff "$from" "$f"; done)
+      ;;
+  esac
+  [ -n "$diff" ] || { echo "No changes to review." >&2; exit 1; }
+  prompt="Review the diff in this message by the rules below. Give each file path relative to the repository root and the line number in the new version. Write each detail as short paragraphs separated by blank lines: the problem, then one starting 'Failure:' and one starting 'Fix:'. Put code in backticks, and code of more than one line in a fenced block.
+
+$(cat "$(dirname "$SELF")/../skills/code-review/SKILL.md")"
+  case $kind in
+    commit | pr) prompt+="
+
+The checkout may not be at the revision under review." ;;
+    custom) prompt+="
+
+The user asks you to focus on this: $arg" ;;
+  esac
+  out=$(mktemp)
+  if printf '%s\n' "$diff" | ask_omp schema.json "$prompt" >"$out" &&
     # a title or file name is one row of the list: a line break would forge another
-    jq -e "$CLEAN"' | select(.findings | type == "array") | (.findings[] | .title, .file) |= gsub("[\\n\\t]+"; " ")' \
+    jq -e --arg target "$(target_name "$kind" "$arg")" \
+      "$CLEAN"' | select(.findings | type == "array") | (.findings[] | .title, .file) |= gsub("[\\n\\t]+"; " ") | .target = $target' \
       "$out" >"$out.clean" 2>/dev/null; then
     mv "$out.clean" "$(findings_file)"
     rm -f "$out" "$(review_log)"

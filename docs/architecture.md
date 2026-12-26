@@ -124,9 +124,9 @@ draws the tabs and actions in their headers.
    refuses if they changed since they were shown. A comment lasts as long as that version of
    its file. **Reject** sends it your comments, kept in
    the git directory until then.
-3. **Run Review** sends everything changed since the branch left the default branch,
-   committed or not, to `omp -p` with only `read`, `grep` and `glob`, and URL fetching off.
-   The result must match `schema.json`. It runs in the background, one per worktree.
+3. **Run Review** asks what to review, as omp's `/review` does, and sends that diff to
+   `omp -p` with only `read`, `grep` and `glob`, and URL fetching off. The result must match
+   `schema.json`. It runs in the background, one per worktree.
 4. Under Findings, **Work on findings** sends the ticked ones to the tab's agent, or the
    workspace's only one, and they leave the list. **Reject** and **Clear all** drop findings
    without sending anything.

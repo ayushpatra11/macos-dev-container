@@ -106,7 +106,9 @@ Under PR:
 
 With findings:
 
-- **Run Review** can be pressed from any tab; you can keep working while it runs.
+- **Run Review** can be pressed from any tab. It asks what to review: everything since the
+  default branch, uncommitted changes, this branch against a base branch, a commit, an open
+  pull request, or everything with your own instructions. You can keep working while it runs.
 - A finding sent to the agent leaves the list; run the review again to check the fix.
 - Click a finding, or press Tab, to tick it. **Work on findings** sends only the ticked ones
   to the agent.
