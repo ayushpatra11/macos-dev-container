@@ -2,7 +2,7 @@ id = "devbox"
 name = "Devbox"
 version = "0.1.0"
 min_herdr_version = "0.9.5"
-description = "Buttons for diff, code review, findings and <repo>-wt worktrees"
+description = "Buttons for diff, code review, findings, pull requests and <repo>-wt worktrees"
 platforms = ["linux", "macos"]
 
 [[actions]]
@@ -24,6 +24,11 @@ command = ["bash", "ui.sh", "open", "review"]
 id = "findings"
 title = "Review findings"
 command = ["bash", "ui.sh", "open", "findings"]
+
+[[actions]]
+id = "pr"
+title = "Draft pull request"
+command = ["bash", "ui.sh", "open", "pr"]
 
 [[actions]]
 id = "worktree"
