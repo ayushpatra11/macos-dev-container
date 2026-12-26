@@ -8,11 +8,25 @@ Run `just help` for every command. How it fits together: [docs/architecture.md](
 
 Once, by hand:
 
-1. `brew install container just`
-2. Have a Touch ID SSH key in macOS's SSH agent (`ssh-add -L` shows an `sk-ecdsa-` line).
-   The recipes reload it after a reboot with `ssh-add -K -S /usr/lib/ssh-keychain.dylib`.
-   The private key stays in the Secure Enclave. With several such keys, pick one:
-   `just key=<text> setup`.
+1. Install the tools. `container` needs Rosetta to build images:
+
+       brew install container just
+       softwareupdate --install-rosetta --agree-to-license
+
+2. Create a Touch ID SSH key and load it into macOS's SSH agent. Press Enter if asked for a
+   PIN. Skip the first command if you already have a key.
+
+       sc_auth create-ctk-identity -l ssh -k p-256-ne -t bio
+       /usr/bin/ssh-add -K -S /usr/lib/ssh-keychain.dylib
+
+   The private key stays in the Secure Enclave. The recipes reload it after a reboot.
+
+3. Copy the public key:
+
+       /usr/bin/ssh-add -L | grep '^sk-' | pbcopy
+
+   Add it twice at <https://github.com/settings/ssh/new>: once with key type
+   **Authentication Key** and once with **Signing Key**.
 
 Then, from this folder, which must be outside `~/dev/git` because the box can write there:
 
@@ -22,9 +36,10 @@ On the first run omp's setup wizard opens; type `/exit` when done.
 
 This creates `~/dev/git`, builds the image, creates the container, and installs and
 configures herdr and omp. Inside the box it logs in with `gh` (open the printed URL on
-your Mac), sets your git name and email from your GitHub account, and adds your key to
-GitHub for authentication and signing. Adding the key takes two extra approvals: one to
-grant the permission and one to remove it. It is safe to re-run.
+your Mac) and sets your git name and email from your GitHub account. It is safe to re-run.
+
+If GitHub lacks your key for authentication or signing, setup adds it, which takes two
+extra approvals: one to grant the permission and one to remove it.
 
 ## Daily use
 
