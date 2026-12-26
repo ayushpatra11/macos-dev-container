@@ -112,13 +112,14 @@ so the box can sign but not log in.
 ## herdr plugin
 
 herdr plugins cannot draw native buttons, so `ui.sh` shows clickable `fzf` screens and
-draws the buttons in their headers.
+draws the tabs and actions in their headers.
 
 1. Creating or focusing a Git workspace adds the **review panel** to the right of its first
    pane; `just panel` or `shift+a` adds one to any other tab. After a server restart the plugin
    replaces the restored, empty panels with one per workspace.
-2. The buttons stay on top; **Diff**, **Review**, **Findings** and **PR** swap the view below
-   them in the same pane. Diff lists uncommitted files, including new ones, and reloads when
+2. The tabs stay on top; **Diff**, **Review**, **Findings** and **PR** swap the view below
+   them in the same pane. Diff shows every uncommitted change, including new files, with
+   comments under their lines, and reloads when
    the tree changes. **Approve** there asks the agent to commit and push those files, and
    refuses if they changed since they were shown; **Reject** sends it your comments, kept in
    the git directory until then.

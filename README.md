@@ -74,12 +74,12 @@ an existing folder.
 ## Review panel in herdr
 
 Each Git workspace starts with one panel on the right. `just panel` or `shift+a` adds one to
-whichever tab you are on, for that pane's repo or worktree. The buttons stay on top and the
+whichever tab you are on, for that pane's repo or worktree. The tabs stay on top and the
 view below them changes in place.
 
 | Button | Keys (after `ctrl+b`) | Shows |
 |---|---|---|
-| Diff | `shift+v` | Uncommitted files and the selected diff, updated as the agent edits |
+| Diff | `shift+v` | All uncommitted changes on one page, with line numbers, updated as the agent edits |
 | Review | `shift+c` | omp reviewing all changes since the default branch, then its findings |
 | Findings | `shift+f` | The last review's findings |
 | PR | `shift+u` | A pull request title and description written by omp for the branch's commits |
@@ -89,7 +89,9 @@ The keys act on the current tab's panel, and `ctrl+b z` zooms it.
 
 To review by hand, under Diff:
 
-- **Comment** notes something on the selected file, with an optional line number.
+- Click a line, or press Enter on it, to comment. Enter saves and Esc cancels; the comment
+  stays under its line. A file's name takes a comment on the whole file, and **Comment**
+  does the same for the highlighted line.
 - **Reject** sends your comments, and anything more you type, to the agent. It asks first
   about comments written before the last commit or on another branch.
 - **Clear** deletes your pending comments.

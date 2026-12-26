@@ -36,13 +36,17 @@ uncommitted() {
 }
 file_diff() {
   if [ -n "$(git ls-files --others --exclude-standard -- "$2")" ]; then
-    git diff --no-index -- /dev/null "$2"
+    git diff --no-color --no-ext-diff --no-index -- /dev/null "$2"
   else
-    git diff --no-renames "$1" -- "$2"
+    git diff --no-color --no-ext-diff --no-renames "$1" -- "$2"
   fi
 }
 pretty() {
-  if command -v delta >/dev/null; then delta --paging=never --width="${FZF_PREVIEW_COLUMNS:-${COLUMNS:-100}}"; else cat; fi
+  if command -v delta >/dev/null; then
+    delta --paging=never --line-numbers --hunk-header-style=omit --width="${FZF_PREVIEW_COLUMNS:-${COLUMNS:-100}}"
+  else
+    cat
+  fi
 }
 PANEL='Review panel'
 open_pane() { # entrypoint, directory
@@ -119,7 +123,7 @@ findings_list() {
     .findings | to_entries[] | select(.value.status != "dismissed") |
     "\(.key) \(if .value.picked then "\u001b[1;32m[✓]\u001b[0m" else "[ ]" end) " +
     "\u001b[1;\($color[.value.severity])m\(.value.severity)\u001b[0m  \(.value.file):\(.value.line)  \(.value.title)" +
-    if .value.status == "sent" then "  (sent)" else "" end' "$(findings_file)")
+    if .value.status == "sent" then "  (sent to the agent)" else "" end' "$(findings_file)")
   echo "${rows:--1 No open findings.}"
 }
 # The default branch's name; empty when the repository has none
@@ -139,75 +143,97 @@ ask_omp() { # schema, prompt; material on stdin
     --config "$(dirname "$SELF")/review.yml" \
     --output-schema "$(dirname "$SELF")/$1" "$2"
 }
-NAV='Diff Review Findings PR Worktree'
-# The buttons for what a view shows
+TABS='Diff Review Findings PR Worktree'
+# What can be done with what a view shows; nothing when it shows nothing
 actions() { # view
   case $1 in
-    diff) echo 'Approve Reject Comment Clear' ;;
+    diff)
+      [ -z "$(uncommitted)" ] || echo 'Approve Reject Comment'
+      [ ! -s "$(comments_file)" ] || echo 'Clear'
+      ;;
     findings)
-      jq -e 'any(.findings[]; .status != "dismissed")' "$(findings_file)" >/dev/null 2>&1 &&
-        echo 'Work_on_findings Approve Reject Open Dismiss' || echo 'Approve Reject'
+      ! jq -e 'any(.findings[]; .status != "dismissed")' "$(findings_file)" >/dev/null 2>&1 ||
+        echo 'Work_on_findings Approve Reject Open Dismiss'
       ;;
     pr) echo 'Approve Reject' ;;
   esac
 }
-# Where each button goes, wrapping at the width: "row column width label" lines
-layout() { # width, groups of labels
-  local width=$1 group label x y=0 w
-  shift
-  for group; do
-    x=0
-    for label in $group; do
-      w=$((${#label} + 2))
-      ((x && x + w > width)) && x=0 y=$((y + 1))
-      echo "$y $x $w $label"
-      x=$((x + w + 1))
-    done
-    y=$((y + 1))
+# "row column width name" for names side by side, wrapping at the width
+place() { # width, first row, gap, names
+  local width=$1 y=$2 gap=$3 name x=0 w
+  shift 3
+  for name; do
+    w=$((${#name} + 2))
+    ((x && x + w > width)) && x=0 y=$((y + 1))
+    echo "$y $x $w $name"
+    x=$((x + w + gap))
   done
 }
-# A button is three rows: a filled label between two half blocks
-buttons() { # width, active view, groups
-  local active=$2 row=0 y x w label bg fg text pad half top='' mid='' bot=''
-  while read -r y x w label; do
-    if ((y != row)); then
-      printf '%s\n%s\n%s\n' "$top" "$mid" "$bot"
-      row=$y top='' mid='' bot=''
-    fi
-    case $label in
-      Approve) bg=2 text=30 ;;
-      Reject) bg=1 text=97 ;;
-      Open | Comment) bg=6 text=30 ;;
-      Dismiss) bg=3 text=30 ;;
-      *) if [ "${label,,}" = "$active" ]; then bg=4 text=97; else bg=60 text=97; fi ;;
+# Tabs on top, then a rule and a blank line, then the view's actions
+layout() { # width, view, [tabs: leave the actions out]
+  local tabs last names
+  # shellcheck disable=SC2086  # one word per tab
+  tabs=$(place "$1" 0 1 $TABS)
+  echo "$tabs"
+  last=${tabs##*$'\n'}
+  [ -z "${3:-}" ] || return 0
+  names=$(actions "$2")
+  # shellcheck disable=SC2086  # one word per action
+  place "$1" $((${last%% *} + 3)) 3 $names
+}
+bar() { # width, view, [tabs]
+  local y x w name text gap rule last=0 end
+  local -a out=() used=()
+  while read -r y x w name; do
+    case $name in
+      Approve) text=$'\e[32m✓' ;;
+      Reject) text=$'\e[31m✗' ;;
+      Comment) text=$'\e[34m✎' ;;
+      Clear) text=$'\e[90m⌫' ;;
+      Work_on_findings) text=$'\e[35m▶' ;;
+      Open) text=$'\e[36m↗' ;;
+      Dismiss) text=$'\e[33m⊘' ;;
+      *) text='' last=$y ;;
     esac
-    fg=$((30 + bg)) bg=$((40 + bg))
-    ((x)) && top+=' ' mid+=' ' bot+=' '
-    printf -v pad '%*s' "$w" ''
-    half=${pad// /▄}
-    top+=$'\e['"${fg}m$half"$'\e[0m'
-    mid+=$'\e['"1;$text;${bg}m ${label//_/ } "$'\e[0m'
-    half=${pad// /▀}
-    bot+=$'\e['"${fg}m$half"$'\e[0m'
-  done < <(layout "$1" "${@:3}")
-  printf '%s\n%s\n%s\n' "$top" "$mid" "$bot"
+    if [ -n "$text" ]; then
+      text+=$'\e[0m '${name//_/ }
+    elif [ "${name,,}" = "$2" ]; then
+      text=$'\e[1;30;44m '$name$' \e[0m'
+    else
+      text=$'\e[37;100m '$name$' \e[0m'
+    fi
+    printf -v gap '%*s' $((x - ${used[y]:-0})) ''
+    out[y]+=$gap$text
+    used[y]=$((x + w))
+  done < <(layout "$@")
+  printf -v rule '%*s' "$(($1 - 2))" ''
+  out[last + 1]=$'\e[90m'${rule// /─}$'\e[0m'
+  for end in "${!out[@]}"; do :; done
+  for ((y = 0; y <= end || y <= last + 2; y++)); do printf '%s\n' "${out[y]:-}"; done
 }
-# The label of the button on this header line and column, both from 1
-button_at() { # width line column groups
-  local line=$(($2 - 1)) col=$(($3 - 1)) y x w label
-  while read -r y x w label; do
-    ((line / 3 == y && col >= x && col < x + w)) && echo "$label"
-  done < <(layout "$1" "${@:4}")
+# The tab or action on this header line and column, both from 1
+button_at() { # width line column view
+  local line=$(($2 - 1)) col=$(($3 - 1)) y x w name
+  while read -r y x w name; do
+    ((line == y && col >= x && col < x + w)) && echo "$name"
+  done < <(layout "$1" "$4")
 }
-# The panel's header: buttons, then a line about the view
+# The panel's header: tabs and actions, then a line about the view
 header() { # width view
   local n old picked
-  buttons "$1" "$2" "$NAV" "$(actions "$2")"
+  bar "$1" "$2"
   case $2 in
     diff)
-      n=$(pending 0 | wc -l)
-      old=$(pending 1 | wc -l)
-      echo "$(git branch --show-current) · uncommitted files$( ((n)) && echo " · comments: $n")$( ((old)) && echo " · older comments: $old")"
+      n=$(uncommitted | wc -l)
+      if ((n)); then
+        old=$(pending 1 | wc -l)
+        picked=$(pending 0 | wc -l)
+        echo "$(git branch --show-current) · files changed: $n$( ((picked)) && echo " · your comments: $picked")$( ((old)) && echo " · from before the last commit: $old")"
+        printf '\e[90mClick a line to comment: Enter saves, Esc cancels\e[0m\n'
+        printf '\e[90mNumbers: line before / after. \e[32mGreen\e[90m added, \e[31mred\e[90m removed\e[0m\n'
+      else
+        echo "$(git branch --show-current) · no uncommitted changes"
+      fi
       ;;
     findings)
       n=$(jq '[.findings[] | select(.status != "dismissed")] | length' "$(findings_file)" 2>/dev/null)
@@ -219,13 +245,116 @@ header() { # width view
         else
           echo 'None selected yet'
         fi
+        printf '\e[90mOpen shows the file, Dismiss hides the finding\e[0m\n'
       fi
       ;;
     pr)
       n=$(uncommitted | wc -l)
-      echo "$(git branch --show-current) → $(trunk) · draft$( ((n)) && echo " · uncommitted, left out: $n")"
+      echo "Draft pull request: $(git branch --show-current) into $(trunk)"
+      ((!n)) || echo "Not part of it, because uncommitted: $n files"
       ;;
   esac
+  echo
+}
+# Syntax colors and line backgrounds for a diff, line for line
+highlight() {
+  if ! command -v delta >/dev/null; then
+    cat
+    return
+  fi
+  delta --no-gitconfig --dark --paging=never --color-only \
+    --minus-style='syntax "#4a2329"' --minus-emph-style='syntax "#6e2f38"' \
+    --plus-style='syntax "#1f3d2a"' --plus-emph-style='syntax "#2b5c3b"' \
+    --zero-style=syntax --whitespace-error-style='syntax "#1f3d2a"' | sed 's/\x1b\[0K//g'
+}
+# The uncommitted changes as one review page with the comments under their lines:
+# "file<TAB>key<TAB>text" rows, where the key names what a comment on the row is about
+review_rows() { # width
+  local file plain kind
+  # 4 columns go to the pointer and scrollbar and 10 to the line numbers
+  local width=$(($1 - 14))
+  uncommitted | {
+    while IFS= read -r file; do
+      kind=changed
+      git cat-file -e "HEAD:$file" 2>/dev/null || kind='new file'
+      [ -e "$file" ] || kind=deleted
+      printf 'F\t%s\t%s\n' "$file" "$kind"
+      plain=$(file_diff HEAD "$file" | expand -t 4 |
+        awk -v w="$width" '/^@@/ { hunk = 1 } hunk && /^[ +-]/ { printf "%-*s\n", w, $0; next } { print }')
+      paste -d $'\002' <(printf '%s\n' "$plain") <(printf '%s\n' "$plain" | highlight) | sed 's/^/L\t/'
+    done
+  } | NEW=$(pending 0) OLD=$(pending 1) awk '
+    function load(text, tag,    n, i, line, at, key) {
+      n = split(text, line, "\n")
+      for (i = 1; i <= n; i++) {
+        at = index(line[i], ": ")
+        if (!at) continue
+        key = substr(line[i], 3, at - 3)
+        notes[key] = notes[key] substr(line[i], at + 2) tag "\n"
+      }
+    }
+    function comments(file, key,    n, i, text) {
+      if (!(key in notes)) return
+      n = split(notes[key], text, "\n")
+      for (i = 1; i < n; i++) printf "%s\t%s\t          \033[34m┃\033[0m %s\n", file, key, text[i]
+      delete notes[key]
+    }
+    BEGIN { load(ENVIRON["NEW"], ""); load(ENVIRON["OLD"], " (written before the last commit)") }
+    /^F\t/ {
+      split($0, head, "\t")
+      file = head[2]
+      hunk = 0
+      if (files++) print "\t\t"
+      printf "%s\t%s\t\033[1;97;100m %s \033[0m \033[90m%s\033[0m\n", file, file, file, head[3]
+      comments(file, file)
+      next
+    }
+    {
+      at = index($0, "\002")
+      plain = substr($0, 3, at - 3)
+      color = substr($0, at + 1)
+    }
+    plain ~ /^@@/ {
+      split(plain, range, " ")
+      old = substr(range[2], 2) + 0
+      new = substr(range[3], 2) + 0
+      count = split(range[3], size, ",") > 1 ? size[2] + 0 : 1
+      hunk = 1
+      # "@@ -1,2 +3,4 @@ context" in words
+      label = count ? "Lines " new " to " (new + count - 1) : "Removed lines"
+      context = plain
+      sub(/^@@[^@]*@@ ?/, "", context)
+      sub(/ +$/, "", context)
+      if (context != "") label = label ", inside: " context
+      printf "%s\t\t\033[36m%s\033[0m\n\t\t\033[90m old  new\033[0m\n", file, label
+      next
+    }
+    !hunk {
+      if (plain ~ /^Binary/) printf "%s\t%s\tBinary file\n", file, file
+      next
+    }
+    plain ~ /^\\/ { next }
+    {
+      sign = substr(plain, 1, 1)
+      if (sign == "+") { key = file ":" new; a = ""; b = new++ }
+      else if (sign == "-") { key = file ":" old " (removed line)"; a = old++; b = "" }
+      else { key = file ":" new; a = old++; b = new++ }
+      printf "%s\t%s\t\033[90m%4s %4s\033[0m %s\n", file, key, a, b, color
+      comments(file, key)
+    }
+    END {
+      if (!files) print "\t\t\033[90mNo changes to review.\033[0m"
+      for (key in notes) {
+        n = split(notes[key], text, "\n")
+        for (i = 1; i < n; i++) printf "\t\t\033[34m┃\033[0m %s: %s\n", key, text[i]
+      }
+    }'
+}
+# Open the comment line for a row; the page stays on screen while typing
+pick() { # target file, key
+  [ -n "$2" ] || return 0
+  echo "$2" >"$1"
+  echo "show-input+clear-query+change-prompt:✎ $2 › "
 }
 
 # Reload the panel when the working tree changes
@@ -277,7 +406,21 @@ startup)
     while read -r ws; do ensure_panel "$ws"; done
   ;;
 
-list) uncommitted ;;
+rows) review_rows "${FZF_COLUMNS:-$(tput cols)}" ;;
+
+pick) pick "$2" "${4:-}" ;;
+
+# Enter opens the comment line, and on it saves the comment
+enter) # target file, file, key
+  if [ "${FZF_INPUT_STATE:-hidden}" = hidden ]; then
+    pick "$2" "${4:-}"
+  else
+    me=$(printf %q "$SELF")
+    [ -z "$FZF_QUERY" ] ||
+      printf '%s\t- %s: %s\n' "$(stamp)" "$(cat "$2")" "$FZF_QUERY" >>"$(comments_file)"
+    echo "hide-input+clear-query+reload(bash $me rows)+transform-header(bash $me header diff)"
+  fi
+  ;;
 
 watch)
   me=$(printf %q "$SELF")
@@ -288,16 +431,10 @@ watch)
     [ "$now" = "$seen" ] && continue
     seen=$now
     curl -s "localhost:$FZF_PORT" \
-      -d "reload(bash $me list)+refresh-preview+transform-header(bash $me header diff)" >/dev/null || break
+      -d "reload(bash $me rows)+transform-header(bash $me header diff)" >/dev/null || break
     # the state from before the reload: a later edit must not count as shown
     echo "$now" >"$2"
   done
-  ;;
-
-preview)
-  # this file's pending comments, above its diff
-  { pending 0; pending 1; } | awk -v p="- $2:" 'index($0, p) == 1'
-  file_diff HEAD "$2" | pretty
   ;;
 
 findings-list) findings_list ;;
@@ -315,9 +452,14 @@ pr-preview) # draft, kind, file
 # fzf keeps two columns for its pointer, left of the header
 header) header $((FZF_COLUMNS - 2)) "$2" ;;
 
-click)
-  label=$(button_at $((FZF_COLUMNS - 2)) "$FZF_CLICK_HEADER_LINE" "$FZF_CLICK_HEADER_COLUMN" "$NAV" "$(actions "$2")")
-  [ -z "$label" ] || echo "print(${label,,})+accept"
+click) # view, [target file, file, key]
+  label=$(button_at $((FZF_COLUMNS - 2)) "$FZF_CLICK_HEADER_LINE" "$FZF_CLICK_HEADER_COLUMN" "$2")
+  case $label in
+    '') ;;
+    # commenting happens on the page itself
+    Comment) pick "$3" "${5:-}" ;;
+    *) echo "print(${label,,})+accept" ;;
+  esac
   ;;
 
 panel)
@@ -357,14 +499,6 @@ panel)
     local text
     printf '%s Finish with an empty line.\n' "$1" >&2
     while IFS= read -r text && [ -n "$text" ]; do echo "$text"; done
-  }
-  comment() { # file
-    local at text
-    clear
-    printf 'Comment on %s\n' "$1"
-    read -rp 'Line number (Enter for the whole file): ' at
-    read -rp 'Comment: ' text
-    [ -z "$text" ] || printf '%s\t- %s: %s\n' "$(stamp)" "$1${at:+:$at}" "$text" >>"$comments"
   }
   # hand the change back to the agent, with the comments and, under Findings, the findings
   reject() {
@@ -435,7 +569,7 @@ $found" || return 0
     from=$(base)
     at=$(stamp)
     clear
-    buttons "$(tput cols)" pr "$NAV"
+    bar "$(tput cols)" pr tabs
     echo
     [ -n "$(git branch --show-current)" ] || { pause "Check out a branch first: HEAD is detached."; return 1; }
     [ "${at%% *}" != "$from" ] || { pause "No commits to open a pull request for."; return 1; }
@@ -497,7 +631,7 @@ $1"
   screen() { # view, then fzf options
     local view=$1
     shift
-    fzf --layout=reverse --no-info --listen --ansi \
+    fzf --layout=reverse --no-info --no-input --listen --ansi --gutter ' ' \
       --header "$(header $(($(tput cols) - 2)) "$view")" \
       --bind "resize:transform-header:bash $me header $view" \
       --bind "click-header:transform:bash $me click $view" \
@@ -510,10 +644,15 @@ $1"
     case $mode in
       diff)
         snapshot >"$shown"
-        result=$(screen diff --track \
-          --preview "bash $me preview {}" --preview-window 'down,60%,wrap' \
+        target=$(printf %q "${TMPDIR:-/tmp}/devbox-target-$tab")
+        # --disabled: what is typed is a comment, not a search
+        result=$(screen diff --disabled --header-first --wrap --delimiter '\t' --with-nth 3.. \
           --bind "start:+execute-silent(bash $me watch $(printf %q "$shown") >/dev/null 2>&1 &)" \
-          --bind "enter:execute(bash $me preview {} | less -R)" < <(uncommitted))
+          --bind "resize:transform-header(bash $me header diff)+reload(bash $me rows)" \
+          --bind "click-header:transform:bash $me click diff $target {1} {2}" \
+          --bind "left-click:transform:bash $me pick $target {1} {2}" \
+          --bind "enter:transform:bash $me enter $target {1} {2}" \
+          --bind 'esc:hide-input+clear-query' < <(review_rows "$(tput cols)"))
         ;;
       pr)
         if [ "$(jq -r .at "$(pr_file)" 2>/dev/null)" != "$(stamp)" ]; then
@@ -529,8 +668,7 @@ $1"
         ;;
       review)
         clear
-        buttons "$(tput cols)" review "$NAV"
-        echo
+        bar "$(tput cols)" review tabs
         bash "$SELF" review && mode=findings || mode='diff'
         continue
         ;;
@@ -554,7 +692,6 @@ $1"
     i=${line%% *}
     case "$action" in
       diff | review | findings | pr) mode=$action ;;
-      comment) [ -z "$line" ] || comment "$line" ;;
       clear)
         clear
         [ ! -f "$comments" ] || ! confirm 'Delete all your pending comments?' || rm -f "$comments"
