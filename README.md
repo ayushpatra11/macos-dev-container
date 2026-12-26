@@ -80,10 +80,10 @@ view below them changes in place.
 | Button | Keys (after `ctrl+b`) | Shows |
 |---|---|---|
 | Diff | `shift+v` | All uncommitted changes on one page, with line numbers, updated as the agent edits |
-| Review | `shift+c` | omp reviewing all changes since the default branch, then its findings |
 | Findings | `shift+f` | The last review's findings |
 | PR | `shift+u` | A pull request title and description written by omp for the branch's commits |
 | Worktree | `shift+g` | A popup to create `~/dev/git/worktrees/<repo>-wt/<branch>` |
+| Run Review | `shift+c` | No new view: omp reviews all changes since the default branch in the background. Green when idle, red while running |
 
 The keys act on the current tab's panel, and `ctrl+b z` zooms it.
 
@@ -92,8 +92,8 @@ To review by hand, under Diff:
 - Click a line, or press Enter on it, to comment. Enter saves and Esc cancels; the comment
   stays under its line. A file's name takes a comment on the whole file, and **Comment**
   does the same for the highlighted line.
-- **Reject** sends your comments, and anything more you type, to the agent. It asks first
-  about comments written before the last commit or on another branch.
+- **Reject** sends your comments, and anything more you type, to the agent.
+- A comment disappears once its file changes, is committed, or you switch branch.
 - **Clear** deletes your pending comments.
 - **Approve** asks the agent to commit the listed files and push the branch. It asks you to
   confirm first, and each signature and push still needs Touch ID.
@@ -106,13 +106,13 @@ Under PR:
 
 With findings:
 
-- With none left, or before the first review, **Run review** starts one.
+- **Run Review** can be pressed from any tab; you can keep working while it runs.
 - A finding sent to the agent leaves the list; run the review again to check the fix.
 - Click a finding, or press Tab, to tick it. **Work on findings** sends only the ticked ones
   to the agent.
-- **Approve** records your verdict. It commits nothing; commit yourself or ask the agent.
-- **Reject** takes your comments and sends them, with the open findings, to the agent.
-- **Open** shows the line; **Dismiss** drops a finding.
+- **Reject** drops the findings you disagree with: the ticked ones, or else the highlighted
+  one. **Clear all** drops every finding after asking.
+- **Open** shows the line.
 
 herdr's own right-click "New worktree" still uses `worktrees/<repo>/<branch>`, so use the
 button or the key.

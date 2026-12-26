@@ -117,25 +117,26 @@ draws the tabs and actions in their headers.
 1. Creating or focusing a Git workspace adds the **review panel** to the right of its first
    pane; `just panel` or `shift+a` adds one to any other tab. After a server restart the plugin
    replaces the restored, empty panels with one per workspace.
-2. The tabs stay on top; **Diff**, **Review**, **Findings** and **PR** swap the view below
+2. The tabs stay on top; **Diff**, **Findings** and **PR** swap the view below
    them in the same pane. Diff shows every uncommitted change, including new files, with
    comments under their lines, and reloads when
    the tree changes. **Approve** there asks the agent to commit and push those files, and
-   refuses if they changed since they were shown; **Reject** sends it your comments, kept in
+   refuses if they changed since they were shown. A comment lasts as long as that version of
+   its file. **Reject** sends it your comments, kept in
    the git directory until then.
-3. **Review** sends everything changed since the branch left the default branch, committed
-   or not, to `omp -p` with only `read`, `grep` and `glob`, and URL fetching off. The
-   result must match `schema.json`.
-4. Findings end in a verdict. **Approve** records it and commits nothing. **Reject** sends
-   your comments and the open findings back to the tab's agent, or the workspace's only one.
-   **Work on findings** sends only the ticked ones, which then leave the list.
+3. **Run Review** sends everything changed since the branch left the default branch,
+   committed or not, to `omp -p` with only `read`, `grep` and `glob`, and URL fetching off.
+   The result must match `schema.json`. It runs in the background, one per worktree.
+4. Under Findings, **Work on findings** sends the ticked ones to the tab's agent, or the
+   workspace's only one, and they leave the list. **Reject** and **Clear all** drop findings
+   without sending anything.
 5. **PR** has a second read-only `omp -p` write the title and description of the branch's
    commits. **Approve** pushes the branch and runs `gh pr create --draft` with that text,
    unless the branch or its HEAD changed since. **Reject** has the text rewritten.
 6. **Worktree** passes an explicit path, because herdr's own layout cannot produce
    `<repo>-wt`.
 
-No verdict blocks a commit or a push made outside the panel.
+Nothing in the panel blocks a commit or a push made outside it.
 
 ## Security boundaries
 

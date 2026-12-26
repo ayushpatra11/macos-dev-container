@@ -101,12 +101,20 @@ snippet() { # file, line, width
 }
 comments_file() { echo "$(git rev-parse --absolute-git-dir)/devbox-comments"; }
 pr_file() { echo "$(git rev-parse --absolute-git-dir)/devbox-pr.json"; }
-# What a draft or a comment was written against
+# What a draft was written against
 stamp() { echo "$(git rev-parse HEAD) $(git branch --show-current)"; }
-# Pending comments: 0 for those on this commit and branch, 1 for older ones
-pending() { # 0|1 [stamp]
-  [ ! -f "$(comments_file)" ] ||
-    awk -F'\t' -v at="${2:-$(stamp)}" -v old="$1" '($1 != at) == old { sub(/^[^\t]*\t/, ""); print }' "$(comments_file)"
+# What a comment on a file is written against: the branch, and the file as committed
+# and as it is now
+version() { # file
+  echo "$(git branch --show-current) $(git rev-parse -q --verify "HEAD:$1") $([ ! -f "$1" ] || git hash-object -- "$1")"
+}
+# The comments that still apply: those on a file that has changed since are dropped
+pending() {
+  local file at text
+  [ -f "$(comments_file)" ] || return 0
+  while IFS=$'\t' read -r file at text; do
+    [ "$at" != "$(version "$file")" ] || printf '%s\n' "$text"
+  done <"$(comments_file)"
 }
 edit_findings() { # jq arguments
   local file
@@ -122,7 +130,7 @@ open_findings() { # [jq filter on them]
   jq -r "[(.findings // [])[] | select(.status == null)] | ${1:-length}" "$(findings_file)" 2>/dev/null
 }
 findings_list() {
-  local rows='' none='No review yet.'
+  local rows='' none='No review yet. Press Run Review above.'
   if [ -f "$(findings_file)" ]; then
     none='No open findings.'
     rows=$(jq -r '{high: 31, medium: 33, low: 36} as $color |
@@ -143,26 +151,43 @@ trunk() {
 # A diff can steer the model, so drop what could hide its text on screen: control and
 # invisible format characters, such as color codes and bidi overrides
 CLEAN='walk(if type == "string" then gsub("(?![\\n\\t])[\\p{Cc}\\p{Cf}]"; "") else . end)'
+# A review runs in the background, one per worktree: its pid, and its output, which is
+# removed when it succeeds
+review_pid() { echo "$(git rev-parse --absolute-git-dir)/devbox-review.pid"; }
+review_log() { echo "$(git rev-parse --absolute-git-dir)/devbox-review.log"; }
+review_running() {
+  local pid
+  pid=$(cat "$(review_pid)" 2>/dev/null) && kill -0 "$pid" 2>/dev/null
+}
+start_review() {
+  review_running && return
+  nohup bash "$SELF" review >"$(review_log)" 2>&1 </dev/null &
+  echo $! >"$(review_pid)"
+}
+# Changes when a review starts or ends, and when findings are written
+review_state() {
+  review_running && echo running
+  cat "$(findings_file)" "$(review_log)" 2>/dev/null | cksum
+}
 # omp with read-only tools: review.yml stops an untrusted diff from having URLs fetched
 ask_omp() { # schema, prompt; material on stdin
   omp -p --no-session --no-tools --tools read,grep,glob \
     --config "$(dirname "$SELF")/review.yml" \
     --output-schema "$(dirname "$SELF")/$1" "$2"
 }
-TABS='Diff Review Findings PR Worktree'
+TABS='Diff Findings PR Worktree Run_Review'
 # What can be done with what a view shows; nothing when it shows nothing
 actions() { # view
+  local n
   case $1 in
     diff)
       [ -z "$(uncommitted)" ] || echo 'Approve Reject Comment'
-      [ ! -s "$(comments_file)" ] || echo 'Clear'
+      [ -z "$(pending)" ] || echo 'Clear'
       ;;
     findings)
-      if (($(open_findings))); then
-        echo 'Work_on_findings Approve Reject Open Dismiss'
-      else
-        echo 'Run_review'
-      fi
+      n=$(open_findings)
+      # empty before the first review
+      ((!n)) || echo 'Work_on_findings Reject Open Clear_all'
       ;;
     pr) echo 'Approve Reject' ;;
   esac
@@ -200,13 +225,16 @@ bar() { # width, view, [tabs]
       Comment) text=$'\e[34m✎' ;;
       Clear) text=$'\e[90m⌫' ;;
       Work_on_findings) text=$'\e[35m▶' ;;
-      Run_review) text=$'\e[34m↻' ;;
       Open) text=$'\e[36m↗' ;;
-      Dismiss) text=$'\e[33m⊘' ;;
+      Clear_all) text=$'\e[90m⌫' ;;
       *) text='' last=$y ;;
     esac
     if [ -n "$text" ]; then
       text+=$'\e[0m '${name//_/ }
+    elif [ "$name" = Run_Review ]; then
+      # not a view: green to start a review, red while one runs
+      if review_running; then text=$'\e[1;97;41m'; else text=$'\e[1;30;42m'; fi
+      text+=" ${name//_/ } "$'\e[0m'
     elif [ "${name,,}" = "$2" ]; then
       text=$'\e[1;30;44m '$name$' \e[0m'
     else
@@ -232,13 +260,18 @@ button_at() { # width line column view
 header() { # width view
   local n old picked
   bar "$1" "$2"
+  if review_running; then
+    printf '\e[31mReview running: results will appear under Findings\e[0m\n'
+  elif [ -s "$(review_log)" ]; then
+    printf '\e[31mThe last review failed:\e[0m\n'
+    grep . "$(review_log)" | tail -n 3 | fold -s -w "$1"
+  fi
   case $2 in
     diff)
       n=$(uncommitted | wc -l)
       if ((n)); then
-        old=$(pending 1 | wc -l)
-        picked=$(pending 0 | wc -l)
-        echo "$(git branch --show-current) · files changed: $n$( ((picked)) && echo " · your comments: $picked")$( ((old)) && echo " · from before the last commit: $old")"
+        picked=$(pending | wc -l)
+        echo "$(git branch --show-current) · files changed: $n$( ((picked)) && echo " · your comments: $picked")"
         printf '\e[90mClick a line to comment: Enter saves, Esc cancels\e[0m\n'
         printf '\e[90mNumbers: line before / after. \e[32mGreen\e[90m added, \e[31mred\e[90m removed\e[0m\n'
       else
@@ -257,7 +290,7 @@ header() { # width view
         else
           echo 'None selected yet'
         fi
-        printf '\e[90mOpen shows the file, Dismiss hides the finding\e[0m\n'
+        printf '\e[90mReject drops the ticked findings, or else the highlighted one\e[0m\n'
       fi
       ;;
     pr)
@@ -295,23 +328,23 @@ review_rows() { # width
         awk -v w="$width" '/^@@/ { hunk = 1 } hunk && /^[ +-]/ { printf "%-*s\n", w, $0; next } { print }')
       paste -d $'\002' <(printf '%s\n' "$plain") <(printf '%s\n' "$plain" | highlight) | sed 's/^/L\t/'
     done
-  } | NEW=$(pending 0) OLD=$(pending 1) awk '
-    function load(text, tag,    n, i, line, at, key) {
+  } | NOTES=$(pending) awk '
+    function load(text,    n, i, line, at, key) {
       n = split(text, line, "\n")
       for (i = 1; i <= n; i++) {
         at = index(line[i], ": ")
         if (!at) continue
         key = substr(line[i], 3, at - 3)
-        notes[key] = notes[key] substr(line[i], at + 2) tag "\n"
+        notes[key] = notes[key] substr(line[i], at + 2) "\n"
       }
     }
     function comments(file, key,    n, i, text) {
       if (!(key in notes)) return
       n = split(notes[key], text, "\n")
-      for (i = 1; i < n; i++) printf "%s\t%s\t          \033[34m┃\033[0m %s\n", file, key, text[i]
+      for (i = 1; i < n; i++) printf "%s\t%s\t          \033[34m┃ You:\033[0m %s\n", file, key, text[i]
       delete notes[key]
     }
-    BEGIN { load(ENVIRON["NEW"], ""); load(ENVIRON["OLD"], " (written before the last commit)") }
+    BEGIN { load(ENVIRON["NOTES"]) }
     /^F\t/ {
       split($0, head, "\t")
       file = head[2]
@@ -358,15 +391,16 @@ review_rows() { # width
       if (!files) print "\t\t\033[90mNo changes to review.\033[0m"
       for (key in notes) {
         n = split(notes[key], text, "\n")
-        for (i = 1; i < n; i++) printf "\t\t\033[34m┃\033[0m %s: %s\n", key, text[i]
+        for (i = 1; i < n; i++) printf "\t\t\033[34m┃ You:\033[0m %s: %s\n", key, text[i]
       }
     }'
 }
 # Open the comment line for a row; the page stays on screen while typing
-pick() { # target file, key
-  [ -n "$2" ] || return 0
-  echo "$2" >"$1"
-  echo "show-input+clear-query+change-prompt:✎ $2 › "
+pick() { # target file, file, key
+  [ -n "$3" ] || return 0
+  # the version on screen now, not when Enter is pressed
+  printf '%s\t%s\t%s\n' "$2" "$(version "$2")" "$3" >"$1"
+  echo "show-input+clear-query+change-prompt:✎ $3 › "
 }
 
 # Reload the panel when the working tree changes
@@ -420,32 +454,42 @@ startup)
 
 rows) review_rows "${FZF_COLUMNS:-$(tput cols)}" ;;
 
-pick) pick "$2" "${4:-}" ;;
+pick) pick "$2" "${3:-}" "${4:-}" ;;
 
 # Enter opens the comment line, and on it saves the comment
 enter) # target file, file, key
   if [ "${FZF_INPUT_STATE:-hidden}" = hidden ]; then
-    pick "$2" "${4:-}"
+    pick "$2" "${3:-}" "${4:-}"
   else
     me=$(printf %q "$SELF")
+    IFS=$'\t' read -r file at key <"$2"
     [ -z "$FZF_QUERY" ] ||
-      printf '%s\t- %s: %s\n' "$(stamp)" "$(cat "$2")" "$FZF_QUERY" >>"$(comments_file)"
+      printf '%s\t%s\t- %s: %s\n' "$file" "$at" "$key" "$FZF_QUERY" >>"$(comments_file)"
     echo "hide-input+clear-query+reload(bash $me rows)+transform-header(bash $me header diff)"
   fi
   ;;
 
-watch)
+# Redraw a view when what it shows changes
+watch) # view, review state on screen, file holding the shown diff
   me=$(printf %q "$SELF")
-  seen=$(cat "$2")
+  review=$3
+  seen=
+  [ "$2" != diff ] || seen=$(cat "$4")
   while sleep 2; do
     curl -s "localhost:$FZF_PORT" >/dev/null || break
-    now=$(snapshot)
-    [ "$now" = "$seen" ] && continue
-    seen=$now
-    curl -s "localhost:$FZF_PORT" \
-      -d "reload(bash $me rows)+transform-header(bash $me header diff)" >/dev/null || break
+    state=$(review_state)
+    now=
+    [ "$2" != diff ] || now=$(snapshot)
+    [ "$state $now" != "$review $seen" ] || continue
+    action="transform-header(bash $me header $2)"
+    case $2 in
+      diff) [ "$now" = "$seen" ] || action="reload(bash $me rows)+$action" ;;
+      findings) action="reload(bash $me findings-list)+refresh-preview+$action" ;;
+    esac
+    curl -s "localhost:$FZF_PORT" -d "$action" >/dev/null || break
+    review=$state seen=$now
     # the state from before the reload: a later edit must not count as shown
-    echo "$now" >"$2"
+    [ "$2" != diff ] || echo "$now" >"$4"
   done
   ;;
 
@@ -468,8 +512,13 @@ click) # view, [target file, file, key]
   label=$(button_at $((FZF_COLUMNS - 2)) "$FZF_CLICK_HEADER_LINE" "$FZF_CLICK_HEADER_COLUMN" "$2")
   case $label in
     '') ;;
+    # in the background: the view on screen stays
+    Run_Review)
+      start_review
+      echo "transform-header(bash $(printf %q "$SELF") header $2)"
+      ;;
     # commenting happens on the page itself
-    Comment) pick "$3" "${5:-}" ;;
+    Comment) pick "$3" "${4:-}" "${5:-}" ;;
     *) echo "print(${label,,})+accept" ;;
   esac
   ;;
@@ -494,8 +543,6 @@ panel)
     [ -n "$agent" ] || { pause "Found no agent, or more than one. Run exactly one omp in this tab, then try again."; return 1; }
     "$H" agent prompt "$agent" "$1" >/dev/null || { pause "Could not send it to the agent."; return 1; }
   }
-  # shellcheck disable=SC2016  # jq expands it
-  verdict() { edit_findings --arg v "$1" '.verdict = $v'; }
   comments=$(comments_file)
   shown=${TMPDIR:-/tmp}/devbox-shown-$tab
   # this panel's copy of the draft on screen: another panel may rewrite the draft itself
@@ -512,35 +559,27 @@ panel)
     printf '%s Finish with an empty line.\n' "$1" >&2
     while IFS= read -r text && [ -n "$text" ]; do echo "$text"; done
   }
-  # hand the change back to the agent, with the comments and, under Findings, the findings
+  # hand the change back to the agent with the comments
   reject() {
-    local notes found='' fresh old declined='' at
+    local notes written
     clear
-    # one stamp throughout: the agent may commit while the notes are typed
-    at=$(stamp)
-    fresh=$(pending 0 "$at")
-    old=$(pending 1 "$at")
-    [ -z "$fresh" ] || printf 'Your comments:\n%s\n\n' "$fresh"
-    if [ -n "$old" ]; then
-      printf 'Written before the last commit or on another branch:\n%s\n' "$old"
-      confirm 'Send these too?' || { old='' declined=1; }
-    fi
-    [ "$mode" != findings ] ||
-      found=$(open_findings '.[] | "- \(.file):\(.line) \(.title). \(.detail)"')
+    written=$(pending)
+    [ -z "$written" ] || printf 'Your comments:\n%s\n\n' "$written"
     notes=$(ask_notes 'What should change?')
-    [ -n "$notes$fresh$old$found" ] || return 0
+    [ -n "$notes$written" ] || return 0
     tell "I reviewed your changes and reject them. Do not commit or push. Fix the following, then stop so I can review again.
 $notes
-$fresh
-$old
-$found" || return 0
-    if [ -n "$declined" ]; then
-      awk -F'\t' -v at="$at" '$1 != at' "$comments" >"$comments.tmp" && mv "$comments.tmp" "$comments"
-    else
-      rm -f "$comments"
-    fi
-    [ "$mode" != findings ] || verdict rejected
-    mode='diff'
+$written" || return 0
+    rm -f "$comments"
+  }
+  # drop the findings you disagree with: the ticked ones, or the highlighted one
+  reject_findings() { # highlighted index; -1 is the "No open findings" row
+    # shellcheck disable=SC2016  # jq expands it
+    edit_findings --argjson i "$1" 'any(.findings[]; .picked and .status == null) as $ticked |
+      .findings |= (to_entries | map(
+        if .value.status == null and (if $ticked then .value.picked else .key == $i end)
+        then .value.status = "dismissed" | .value.picked = false
+        else . end | .value))'
   }
   approve_diff() {
     local branch files
@@ -551,7 +590,7 @@ $found" || return 0
     [ -n "$branch" ] || { pause "Check out a branch first: HEAD is detached."; return; }
     [ "$(snapshot)" = "$(cat "$shown")" ] ||
       { pause "The files changed since they were shown. Look again, then Approve."; return; }
-    [ ! -f "$comments" ] || echo "This drops your pending comments."
+    [ -z "$(pending)" ] || echo "This drops your pending comments."
     confirm "Approve these files, and have the agent commit and push them to $branch?
 $files
 " || return 0
@@ -640,25 +679,28 @@ $1"
   }
   # one screen: the buttons stay on top, the view below them changes
   screen() { # view, then fzf options
-    local view=$1
+    local view=$1 seen
     shift
+    seen=$(printf %q "$(review_state)")
     fzf --layout=reverse --no-info --no-input --listen --ansi --gutter ' ' \
       --header "$(header $(($(tput cols) - 2)) "$view")" \
       --bind "resize:transform-header:bash $me header $view" \
       --bind "click-header:transform:bash $me click $view" \
       --bind "start:execute-silent(echo \$FZF_PORT >$(port_file "$tab"))" \
+      --bind "start:+execute-silent(bash $me watch $view $seen $(printf %q "$shown") >/dev/null 2>&1 &)" \
       --bind 'esc:ignore' "$@"
   }
+  last='diff'
   while true; do
     action=
     line=
+    [ "$mode" = review ] || last=$mode
     case $mode in
       diff)
         snapshot >"$shown"
         target=$(printf %q "${TMPDIR:-/tmp}/devbox-target-$tab")
         # --disabled: what is typed is a comment, not a search
         result=$(screen diff --disabled --header-first --wrap --delimiter '\t' --with-nth 3.. \
-          --bind "start:+execute-silent(bash $me watch $(printf %q "$shown") >/dev/null 2>&1 &)" \
           --bind "resize:transform-header(bash $me header diff)+reload(bash $me rows)" \
           --bind "click-header:transform:bash $me click diff $target {1} {2}" \
           --bind "left-click:transform:bash $me pick $target {1} {2}" \
@@ -677,10 +719,9 @@ $1"
         result=$(screen pr --delimiter '\t' --with-nth 2.. \
           --preview "bash $me pr-preview $(printf %q "$viewed") {1} {2}" --preview-window 'down,60%,wrap' <<<"$list")
         ;;
-      review)
-        clear
-        bar "$(tput cols)" review tabs
-        bash "$SELF" review && mode=findings || mode='diff'
+      review) # the keyboard shortcut
+        start_review
+        mode=$last
         continue
         ;;
       findings)
@@ -690,20 +731,19 @@ $1"
           --bind "left-click:$tick" \
           --bind "tab:$tick" \
           --bind 'enter:print(open)+accept' \
-          --bind 'ctrl-x:print(dismiss)+accept' < <(findings_list))
+          --bind 'ctrl-x:print(reject)+accept' < <(findings_list))
         ;;
     esac
     action=$(sed -n 1p <<<"$result")
     line=$(sed -n 2p <<<"$result")
     i=${line%% *}
     case "$action" in
-      diff | review | findings | pr) mode=$action ;;
+      diff | findings | pr) mode=$action ;;
       clear)
         clear
         [ ! -f "$comments" ] || ! confirm 'Delete all your pending comments?' || rm -f "$comments"
         ;;
       work_on_findings) work_on_findings ;;
-      run_review) mode=review ;;
       switch)
         mode=$(cat "$(mode_file "$tab")" 2>/dev/null || echo "$mode")
         rm -f "$(mode_file "$tab")"
@@ -715,31 +755,27 @@ $1"
         less -N "+$(jq -r --argjson i "$i" '.findings[$i].line' "$json")g" \
           -- "$(jq -r --argjson i "$i" '.findings[$i].file' "$json")"
         ;;
-      dismiss)
-        [ "${i:--1}" -ge 0 ] || continue
-        # shellcheck disable=SC2016  # jq expands it
-        edit_findings --argjson i "$i" '.findings[$i].status = "dismissed"'
+      clear_all)
+        clear
+        ! confirm "Clear all $(open_findings) open findings?" ||
+          edit_findings '.findings |= map(if .status == null then .status = "dismissed" | .picked = false else . end)'
         ;;
       approve)
         case $mode in
           diff) approve_diff ;;
           pr) open_pr ;;
-          findings)
-            verdict approved
-            clear
-            pause "Approved. Nothing was committed: commit it yourself or ask the agent to."
-            mode='diff'
-            ;;
         esac
         ;;
       reject)
-        if [ "$mode" != pr ]; then
-          reject
-          continue
-        fi
-        clear
-        notes=$(ask_notes 'What should change in the pull request text?')
-        [ -z "$notes" ] || draft "$notes"
+        case $mode in
+          diff) reject ;;
+          findings) reject_findings "${i:--1}" ;;
+          pr)
+            clear
+            notes=$(ask_notes 'What should change in the pull request text?')
+            [ -z "$notes" ] || draft "$notes"
+            ;;
+        esac
         ;;
       *) sleep 0.3 ;;
     esac
@@ -750,8 +786,7 @@ review)
   enter_repo
   from=$(base)
   diff=$(changed "$from" | while IFS= read -r f; do file_diff "$from" "$f"; done)
-  [ -n "$diff" ] || { pause "No changes to review."; exit 1; }
-  echo "Reviewing with omp (read-only tools)..."
+  [ -n "$diff" ] || { echo "No changes to review." >&2; exit 1; }
   out=$(mktemp)
   if printf '%s\n' "$diff" | ask_omp schema.json \
       "Review the diff in this message by the rules below. Give each file path relative to the repository root and the line number in the new version. Write each detail as short paragraphs separated by blank lines: the problem, then one starting 'Failure:' and one starting 'Fix:'. Put code in backticks, and code of more than one line in a fenced block.
@@ -761,11 +796,11 @@ $(cat "$(dirname "$SELF")/../skills/code-review/SKILL.md")" >"$out" &&
     jq -e "$CLEAN"' | select(.findings | type == "array") | (.findings[] | .title, .file) |= gsub("[\\n\\t]+"; " ")' \
       "$out" >"$out.clean" 2>/dev/null; then
     mv "$out.clean" "$(findings_file)"
-    rm -f "$out"
+    rm -f "$out" "$(review_log)"
     exit 0
   fi
   rm -f "$out" "$out.clean"
-  pause "The review failed; see the error above. If it is about login, run omp, then /login."
+  echo "If this is about login, run omp, then /login." >&2
   exit 1
   ;;
 
