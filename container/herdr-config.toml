@@ -38,9 +38,3 @@ key = "prefix+shift+f"
 type = "plugin_action"
 command = "devbox.findings"
 description = "review findings"
-
-[[keys.command]]
-key = "prefix+shift+u"
-type = "plugin_action"
-command = "devbox.pr"
-description = "draft pull request"

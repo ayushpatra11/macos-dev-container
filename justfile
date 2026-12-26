@@ -21,7 +21,6 @@ help:
     @echo "    shift+a  review panel   shift+v  diff        shift+c  code review"
     @echo "    shift+f  findings       shift+g  new worktree"
     @echo "    shift+o  open worktree  shift+k  remove worktree"
-    @echo "    shift+u  pull request"
 
 # Build, create and configure the box (safe to re-run)
 setup: _assert-host _rosetta

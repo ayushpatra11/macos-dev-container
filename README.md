@@ -82,30 +82,10 @@ view below them changes in place.
 | Diff | `shift+v` | Uncommitted files and the selected diff, updated as the agent edits |
 | Review | `shift+c` | omp reviewing all changes since the default branch, then its findings |
 | Findings | `shift+f` | The last review's findings |
-| PR | `shift+u` | A pull request title and description written by omp for the branch's commits |
 | Worktree | `shift+g` | A popup to create `~/dev/git/worktrees/<repo>-wt/<branch>` |
 
-The keys act on the current tab's panel, and `ctrl+b z` zooms it.
+The keys act on the current tab's panel, and `ctrl+b z` zooms it. With findings:
 
-To review by hand, under Diff:
-
-- **Comment** notes something on the selected file, with an optional line number.
-- **Reject** sends your comments, and anything more you type, to the agent. It asks first
-  about comments written before the last commit or on another branch.
-- **Clear** deletes your pending comments.
-- **Approve** asks the agent to commit the listed files and push the branch. It asks you to
-  confirm first, and each signature and push still needs Touch ID.
-
-Under PR:
-
-- **Approve** pushes the branch and opens a draft pull request with exactly the text shown.
-  Uncommitted files are left out.
-- **Reject** takes your comments and has the text rewritten.
-
-With findings:
-
-- Click a finding, or press Tab, to tick it. **Work on findings** sends only the ticked ones
-  to the agent.
 - **Approve** records your verdict. It commits nothing; commit yourself or ask the agent.
 - **Reject** takes your comments and sends them, with the open findings, to the agent.
 - **Open** shows the line; **Dismiss** drops a finding.
