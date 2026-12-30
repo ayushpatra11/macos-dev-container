@@ -6,6 +6,8 @@ A Linux dev box for coding agents (omp under herdr), run on macOS 26 as one Appl
 
 See `README.md` for use and `docs/architecture.md` for design and security boundaries.
 
+Each directory has its own `AGENTS.md`; read it before editing there.
+
 ## Architecture & Data Flow
 
 | Mac | Box | Access |
@@ -49,25 +51,6 @@ See `README.md` for use and `docs/architecture.md` for design and security bound
 - Recipes that recurse pass `root=` through.
 - Removal keeps data: repos move to `/work/git/.trash`; branches are kept.
 - Do not run `just --fmt`; the files do not follow it.
-
-### Git hooks
-
-- Every name in `container/git-hooks/` is a symlink to `run`, which dispatches on `$0` and chains to the repo's own hook. A new hook is a new symlink.
-- Hooks such as `reference-transaction` fire often; keep the non-`pre-push` path cheap.
-
-### Review panel (`ui.sh`)
-
-- `panel` loops over the views `diff`, `findings` and `pr`; each `screen()` is one fzf run. The `review` mode only opens the target menu (`choose_review`) and returns to the last view.
-- A new tab goes in `TABS`, a new action in `actions()`. Also give it a color in `bar()` and handle it in the `click` subcommand or the `case "$action"` in `panel`.
-- fzf binds call back into `ui.sh <subcommand>` (`rows`, `header`, `click`, `watch`, `show`, ...), so those run in new processes and share state through files.
-- **Run Review** runs in the background (`nohup bash ui.sh review`), one per worktree. `watch` redraws the view when it ends.
-- `<git-dir>` state, per worktree: `devbox-findings.json`, `devbox-comments`, `devbox-pr.json`, `devbox-review.{pid,log}`. Rewrite JSON through a temp file and `mv`.
-- `${TMPDIR:-/tmp}` state: `devbox-{mode,port,shown,target,pr}-<tab>` and a `mkdir` lock `devbox-panel-<workspace>` (stale after 1 minute).
-- Outside actions write the mode file, then `curl` fzf's `--listen` port.
-- A comment lasts only while its branch and file version are unchanged (`version`, `pending`).
-- `delta` is optional: keep the plain fallback in `pretty`, `highlight` and `snippet`.
-- Keep `--no-optional-locks` on background git calls so they do not take the agent's index lock.
-- Pane commands in the manifest use `$HERDR_PLUGIN_ROOT`.
 
 ### Change together
 
