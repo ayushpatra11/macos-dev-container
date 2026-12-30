@@ -27,9 +27,11 @@ See `README.md` for use and `docs/architecture.md` for design and security bound
 - The Mac must run nothing the box can write: keep the `_key` check that refuses a checkout under `~/dev/git`.
 - Mac recipes depend on `_assert-host`, which refuses to run where `/devbox` exists.
 - `pre-push` fails closed: every new commit must have `%G?` = `G`.
-- The review diff is untrusted: the reviewer gets only `read,grep,glob`, `review.yml` disables URL fetch, output must match `schema.json`, and `less --` guards file names.
+- Diffs and commit messages are untrusted. Every `omp -p` goes through `ask_omp`: only `read,grep,glob`, URL fetch off (`review.yml`) and a JSON schema.
+- Model output is filtered with `CLEAN` (control and bidi characters), line breaks are removed from titles and file names, and `less --` guards file names.
+- What gets approved must be what was shown: Diff compares `snapshot` before and after the confirm; PR compares `stamp`, sends the panel's own copy of the draft and pushes that commit SHA.
+- The panel never commits. Diff **Approve** asks the agent to commit and push; PR **Approve** pushes and runs `gh pr create --draft`. Both ask to confirm first.
 - `setup.sh` must drop its temporary `gh` admin scopes.
-- Approve and Reject never commit or block a push.
 - The "commit only when asked" rule is advisory and the hook is skippable. Do not document either as enforced.
 
 ## Code Conventions & Common Patterns
@@ -55,9 +57,15 @@ See `README.md` for use and `docs/architecture.md` for design and security bound
 
 ### Review panel (`ui.sh`)
 
-- `panel` loops over `diff`, `review` and `findings`; each `screen()` is one fzf run. A new header button needs its word in the list in `screen()` and a `case` arm.
-- State: `${TMPDIR:-/tmp}/devbox-{mode,port}-<tab>`, a `mkdir` lock `devbox-panel-<workspace>` (stale after 1 minute), and `<git-dir>/devbox-findings.json` (write a temp file, then `mv`).
+- `panel` loops over the views `diff`, `findings` and `pr`; each `screen()` is one fzf run. The `review` mode only opens the target menu (`choose_review`) and returns to the last view.
+- A new tab goes in `TABS`, a new action in `actions()`. Also give it a color in `bar()` and handle it in the `click` subcommand or the `case "$action"` in `panel`.
+- fzf binds call back into `ui.sh <subcommand>` (`rows`, `header`, `click`, `watch`, `show`, ...), so those run in new processes and share state through files.
+- **Run Review** runs in the background (`nohup bash ui.sh review`), one per worktree. `watch` redraws the view when it ends.
+- `<git-dir>` state, per worktree: `devbox-findings.json`, `devbox-comments`, `devbox-pr.json`, `devbox-review.{pid,log}`. Rewrite JSON through a temp file and `mv`.
+- `${TMPDIR:-/tmp}` state: `devbox-{mode,port,shown,target,pr}-<tab>` and a `mkdir` lock `devbox-panel-<workspace>` (stale after 1 minute).
 - Outside actions write the mode file, then `curl` fzf's `--listen` port.
+- A comment lasts only while its branch and file version are unchanged (`version`, `pending`).
+- `delta` is optional: keep the plain fallback in `pretty`, `highlight` and `snippet`.
 - Keep `--no-optional-locks` on background git calls so they do not take the agent's index lock.
 - Pane commands in the manifest use `$HERDR_PLUGIN_ROOT`.
 
@@ -68,17 +76,18 @@ See `README.md` for use and `docs/architecture.md` for design and security bound
 | herdr key or plugin action | `herdr-plugin.toml`, `ui.sh`, `herdr-config.toml`, `help` in `justfile`, README table |
 | Panel title | `PANEL` in `ui.sh` must equal the pane `title` in the manifest |
 | Worktree path `<root>/<repo>-wt/<branch, / as ->` | `ui.sh`, `wt` in `container/justfile`, `herdr-config.toml` |
-| Finding severities | `schema.json`, `container/skills/code-review/SKILL.md` |
+| Finding severities | `schema.json`, `container/skills/code-review/SKILL.md`, colors in `findings_list` and `show` |
+| PR draft fields | `pr-schema.json`, `draft` and `open_pr` in `ui.sh` |
 | Security limits | README "Limits", architecture "Security boundaries" |
 | Files or lifecycle | architecture tables |
 
 ### Skills and rules
 
-`container/skills/` and `container/rules.md` are part of the product: they apply to agents in **every** repo in the box. Keep them generic. `code-review/SKILL.md` is also the Review button's prompt, which must not start with `---` there (omp reads it as a flag).
+`container/skills/` and `container/rules.md` are part of the product: they apply to agents in **every** repo in the box. Keep them generic. `ui.sh` also puts `code-review/SKILL.md` in the review prompt and `pull-request/SKILL.md` in the PR draft prompt. A prompt must not start with `---` (omp reads it as a flag), so keep the introductory sentence before the skill.
 
 ## Development Commands
 
-On the Mac (needs `brew install container just` and a Touch ID `sk-ecdsa` key):
+On the Mac (needs `brew install container just`, Rosetta and a Touch ID `sk-ecdsa` key):
 
 ```sh
 just setup       # build, create and configure; re-runnable
@@ -119,5 +128,6 @@ git ls-files -z -- '*.sh' container/git-hooks/run | xargs -0 shellcheck
 ## Commits & PRs
 
 - Conventional Commits, 50/72; scopes in use include `box`, `plugin`, `review`, `hooks`, `skills`, `herdr`, `host`, `image`.
+- PR titles are Conventional Commits too; they become squash subjects.
 - Signed only; never `--no-verify` or `--no-gpg-sign`. Commit and push only when asked.
 - PR descriptions: short, plain, no hard wrapping.
